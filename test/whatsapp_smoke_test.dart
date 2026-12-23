@@ -13,6 +13,9 @@ import 'package:review_flow/screens/admin_dashboard_screen.dart';
 import 'package:review_flow/screens/admin_payments_screen.dart';
 import 'package:review_flow/screens/admin_plans_screen.dart';
 import 'package:review_flow/screens/admin_support_screen.dart';
+import 'package:review_flow/models/gbp_models.dart';
+import 'package:review_flow/screens/gbp_locations_screen.dart';
+import 'package:review_flow/widgets/website_card.dart';
 import 'package:review_flow/screens/login_screen.dart';
 import 'package:review_flow/screens/send_location_sheet.dart';
 import 'package:review_flow/widgets/hot_lead_card.dart';
@@ -286,6 +289,44 @@ final Map<String, Widget Function()> _cases = {
   'AssignAgentSheet': () =>
       const AssignAgentSheet(conversationId: 'c1', currentAgent: 'Asha Rao'),
   'SendLocationSheet': () => const SendLocationSheet(),
+  'GbpLocationsScreen': () => GbpLocationsScreen(
+    load: () async => GbpOverview.fromJson({
+      'max_locations': 2,
+      'slots_used': 1,
+      'slots_available': 1,
+      'locations': [
+        {
+          'id': 'l1',
+          'name': 'Sharma Sweets and Namkeen, Main Branch on MG Road',
+          'address': 'MG Road, Mumbai, Maharashtra 400001',
+          'total_reviews': 12,
+          'connected': true,
+          'slot_no': 1,
+        },
+      ],
+      'hidden_locations': [
+        {
+          'id': 'l2',
+          'name': 'Second branch',
+          'review_count': 3,
+          'connected': false,
+          'reserved': true,
+          'slot_no': 2,
+          'can_connect': true,
+        },
+      ],
+      'stats': <String, dynamic>{},
+      'summary': <String, dynamic>{},
+    }),
+  ),
+  'WebsiteCard': () => WebsiteCard(
+    locationId: 'l1',
+    load: (_) async => const BusinessSite(
+      id: 's1',
+      title: 'Sharma Sweets and Namkeen, Main Branch',
+      url: 'https://eydia.in/s/sharma-sweets-and-namkeen-main-branch',
+    ),
+  ),
   'RuleSheet (photo rule)': () => RuleSheet(
     chatbotId: 'b1',
     rule: WaChatRule.fromJson({

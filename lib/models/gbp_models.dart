@@ -99,6 +99,36 @@ class GbpLocation {
   bool get usable => connected && !locked;
 }
 
+/// The website Eydia builds from a location's Business Info (GET /gbp/site).
+class BusinessSite {
+  const BusinessSite({
+    required this.id,
+    required this.url,
+    this.title = '',
+    this.status = '',
+    this.publishedAt,
+  });
+
+  factory BusinessSite.fromJson(Map<String, dynamic> j) => BusinessSite(
+    id: asStr(j['id']),
+    url: asStr(j['url']),
+    title: asStr(j['title']),
+    status: asStr(j['status']),
+    publishedAt: asDate(j['published_at']),
+  );
+
+  final String id;
+  final String url;
+  final String title;
+
+  /// "published" once it is live.
+  final String status;
+  final DateTime? publishedAt;
+
+  /// Has an address people can open.
+  bool get hasUrl => url.trim().isNotEmpty;
+}
+
 class GbpReview {
   GbpReview({
     required this.id,

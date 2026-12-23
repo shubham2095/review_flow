@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../models/gbp_models.dart';
+import '../screens/gbp_locations_screen.dart';
 import '../services/location_store.dart';
 import '../theme/brand.dart';
 
@@ -75,13 +76,18 @@ class LocationSwitcher extends StatelessWidget {
     );
   }
 
-  static Future<void> _openSheet(BuildContext context) {
-    return showModalBottomSheet<void>(
+  static Future<void> _openSheet(BuildContext context) async {
+    final result = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
       builder: (ctx) => const _LocationSheet(),
     );
+    if (result == 'manage' && context.mounted) {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(builder: (_) => const GbpLocationsScreen()),
+      );
+    }
   }
 }
 
@@ -170,6 +176,15 @@ class _LocationSheetState extends State<_LocationSheet> {
                 selected: selected == l.id,
                 onTap: () => _pick(context, l.id),
               ),
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: TextButton.icon(
+                onPressed: () => Navigator.of(context).pop('manage'),
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                icon: const Icon(Icons.tune_rounded, size: 18),
+                label: const Text('Manage locations'),
+              ),
+            ),
             if (shown.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 24),

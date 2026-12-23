@@ -17,6 +17,7 @@ import '../widgets/pressable.dart';
 import '../widgets/star_row.dart';
 import '../widgets/state_view.dart';
 import '../widgets/text_scale.dart';
+import 'gbp_locations_screen.dart';
 import 'pages.dart';
 
 /// Overview: business health, review stats, what to do next, locations and
@@ -234,6 +235,15 @@ class DashboardScreenState extends State<DashboardScreen> {
     widget.onNavigate(kPageReviews);
   }
 
+  /// Connect or disconnect locations, keep one, disconnect Google. The numbers
+  /// are read again when the person comes back.
+  Future<void> _manageLocations() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => const GbpLocationsScreen()),
+    );
+    if (mounted) _refresh();
+  }
+
   @override
   Widget build(BuildContext context) {
     final data = _data;
@@ -270,6 +280,7 @@ class DashboardScreenState extends State<DashboardScreen> {
                               onAction: _runAction,
                               onNavigate: widget.onNavigate,
                               onOpenLocation: _openLocation,
+                              onManageLocations: _manageLocations,
                               onHideChecklist: _hideChecklist,
                             ),
                     ),
@@ -387,6 +398,7 @@ class _DashboardBody extends StatelessWidget {
     required this.onAction,
     required this.onNavigate,
     required this.onOpenLocation,
+    required this.onManageLocations,
     required this.onHideChecklist,
   });
 
@@ -400,6 +412,7 @@ class _DashboardBody extends StatelessWidget {
   final ValueChanged<HealthAction> onAction;
   final ValueChanged<int> onNavigate;
   final ValueChanged<GbpLocation> onOpenLocation;
+  final VoidCallback onManageLocations;
   final VoidCallback onHideChecklist;
 
   @override
@@ -441,6 +454,23 @@ class _DashboardBody extends StatelessWidget {
               button: 'Connect Google',
               busy: connecting,
               onTap: onConnect,
+            ),
+          )
+        else if (data.locations.isEmpty && data.hiddenLocations.isNotEmpty)
+          // Synced, but none holds a plan slot yet: connect one to see it here.
+          FadeIn(
+            delay: 80,
+            child: _SetupCard(
+              icon: Icons.place_rounded,
+              title: 'Connect a location',
+              text:
+                  '${data.hiddenLocations.length} '
+                  '${data.hiddenLocations.length == 1 ? 'location was' : 'locations were'} '
+                  'found on your Google account. Connect one to see its '
+                  'reviews and insights here.',
+              button: 'Manage locations',
+              busy: false,
+              onTap: onManageLocations,
             ),
           )
         else if (data.locations.isEmpty)
@@ -523,7 +553,11 @@ class _DashboardBody extends StatelessWidget {
             ),
         ],
         if (data.locations.isNotEmpty) ...[
-          const _SectionTitle('Locations'),
+          _SectionTitle(
+            'Locations',
+            actionLabel: 'Manage',
+            onAction: onManageLocations,
+          ),
           FadeIn(
             delay: 400,
             child: SizedBox(

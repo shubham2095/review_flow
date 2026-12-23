@@ -71,6 +71,56 @@ class GbpService {
     return asMaps(res['locations']).map(GbpLocation.fromJson).toList();
   }
 
+  static String _line(Map<String, dynamic> res, String fallback) {
+    final text = asStr(res['message']);
+    return text.isEmpty ? fallback : text;
+  }
+
+  /// Puts a location into one of the plan's slots. Free, but the plan's limit
+  /// applies: the server answers 422 with code `limit_reached` when no slot is
+  /// free or when the slot belongs to another location.
+  static Future<String> connectLocation(String id) async => _line(
+    await _api.post('/gbp/locations/$id/connect'),
+    'Location connected.',
+  );
+
+  /// Takes a location out of use. Its slot stays reserved for that same
+  /// location; nothing is deleted.
+  static Future<String> disconnectLocation(String id) async => _line(
+    await _api.post('/gbp/locations/$id/disconnect'),
+    'Location disconnected.',
+  );
+
+  /// Keeps this location and PERMANENTLY removes every other one with their
+  /// reviews, posts and photos (they are not pulled back by a later sync).
+  /// Needs an active plan.
+  static Future<String> keepOnlyLocation(String id) async => _line(
+    await _api.post('/gbp/locations/$id/only'),
+    'Only this location is kept.',
+  );
+
+  /// Drops the Google connection AND every location synced from it, with their
+  /// reviews, posts and photos. Free.
+  static Future<String> disconnectGoogle() async => _line(
+    await _api.delete('/gbp/connection'),
+    'Google Business Profile disconnected.',
+  );
+
+  /// The generated website of a location, or null when none was made yet.
+  static Future<BusinessSite?> siteStatus({String? locationId}) async {
+    final q = locationId == null ? '' : '?location=$locationId';
+    final site = (await _api.get('/gbp/site$q'))['site'];
+    return site is Map<String, dynamic> ? BusinessSite.fromJson(site) : null;
+  }
+
+  /// Builds (or rebuilds) the website from the location's Business Info.
+  /// Needs an active plan that includes Google.
+  static Future<BusinessSite> generateSite({String? locationId}) async {
+    final q = locationId == null ? '' : '?location=$locationId';
+    final res = await _api.post('/gbp/site/generate$q', timeout: kAiTimeout);
+    return BusinessSite.fromJson(asMap(res['site']));
+  }
+
   /// Connection status, including the Google account and whether to reconnect.
   static Future<GbpConnection> connection() async =>
       GbpConnection.fromJson(await _api.get('/gbp/connection'));

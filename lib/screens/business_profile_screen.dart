@@ -11,6 +11,7 @@ import '../theme/brand.dart';
 import '../widgets/fade_in.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/state_view.dart';
+import '../widgets/website_card.dart';
 
 const _dayLabels = {
   'MONDAY': 'Monday',
@@ -739,6 +740,11 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
                               ScrollViewKeyboardDismissBehavior.onDrag,
                           children: [
                             if (p != null) FadeIn(child: _Summary(profile: p)),
+                            // Per location: rebuilt when another one is picked.
+                            WebsiteCard(
+                              key: ValueKey('site-$_loadedLocationId'),
+                              locationId: _loadedLocationId,
+                            ),
                             if (multi && LocationStore.selectedId.value == null)
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 14),
