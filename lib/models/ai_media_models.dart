@@ -3,6 +3,49 @@ import 'dart:typed_data';
 
 import 'gbp_models.dart' show asDate, asMap, asMaps, asStr;
 
+/// The goal of a post, for "Suggest for my business". The keys are the ones
+/// the server knows (backend GbpAiService::THEMES, the web's postThemes.ts).
+class AiTheme {
+  const AiTheme(this.key, this.label);
+
+  /// Empty means "let the AI choose".
+  final String key;
+  final String label;
+}
+
+const kAiThemes = [
+  AiTheme('', 'Auto (smart mix)'),
+  AiTheme('PROMO', 'Promotion / Offer'),
+  AiTheme('NEW', 'New launch'),
+  AiTheme('SEASONAL', 'Festival / Seasonal'),
+  AiTheme('TESTIMONIAL', 'Testimonial / Trust'),
+  AiTheme('SERVICE', 'Service highlight'),
+  AiTheme('TIP', 'Tip / Educational'),
+  AiTheme('ANNOUNCEMENT', 'Announcement'),
+  AiTheme('EVENT', 'Event'),
+];
+
+/// POST /ai-media/suggest: an image idea and a post caption written for the
+/// business. Free: only making the image costs credits.
+class AiSuggestion {
+  const AiSuggestion({required this.caption, required this.imagePrompt});
+
+  factory AiSuggestion.fromJson(Map<String, dynamic> j) => AiSuggestion(
+    caption: asStr(j['caption']).trim(),
+    imagePrompt: asStr(j['image_prompt']).trim(),
+  );
+
+  final String caption;
+  final String imagePrompt;
+
+  /// The image idea cut to what the "Describe the image" box accepts (1000).
+  String get promptForBox => imagePrompt.length <= 1000
+      ? imagePrompt
+      : imagePrompt.substring(0, 1000).trimRight();
+
+  bool get isEmpty => imagePrompt.isEmpty && caption.isEmpty;
+}
+
 /// One image made in AI Studio: GET /ai-media.
 class AiMedia {
   const AiMedia({

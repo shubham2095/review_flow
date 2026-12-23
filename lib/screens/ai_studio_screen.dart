@@ -11,7 +11,9 @@ import '../models/ai_media_models.dart';
 import '../services/access_problem.dart';
 import '../services/ai_media_service.dart';
 import '../services/api_service.dart';
+import '../services/location_store.dart';
 import '../theme/brand.dart';
+import '../widgets/ai_suggest_box.dart';
 import '../widgets/date_format.dart';
 import '../widgets/offline_banner.dart';
 import '../widgets/skeleton.dart';
@@ -51,18 +53,24 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
   @override
   void initState() {
     super.initState();
+    LocationStore.selectedId.addListener(_load);
     _load();
   }
 
   @override
   void dispose() {
+    LocationStore.selectedId.removeListener(_load);
     _prompt.dispose();
     super.dispose();
   }
 
+  /// The pictures belong to a location, as on the web: the one chosen in the
+  /// top bar (none chosen means the account's main location).
   Future<void> _load() async {
     try {
-      final items = await AiMediaService.list();
+      final items = await AiMediaService.list(
+        locationId: LocationStore.selectedId.value,
+      );
       if (!mounted) return;
       setState(() {
         _items = items;
@@ -147,6 +155,7 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
         _prompt.text.trim(),
         reference: _reference,
         referenceName: _referenceName,
+        locationId: LocationStore.selectedId.value,
       );
       if (!mounted) return;
       setState(() {
@@ -202,6 +211,7 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          AiSuggestBox(prompt: _prompt, enabled: !_making),
           TextField(
             controller: _prompt,
             enabled: !_making,

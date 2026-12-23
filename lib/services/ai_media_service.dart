@@ -8,9 +8,28 @@ class AiMediaService {
 
   static final _api = ApiService.instance;
 
-  /// The latest images (up to 100).
-  static Future<List<AiMedia>> list() async =>
-      aiMediaList(await _api.get('/ai-media'));
+  /// "?location=..." for a chosen location, else nothing (the server then uses
+  /// the account's main one).
+  static String _scope(String? locationId) =>
+      locationId == null ? '' : '?location=$locationId';
+
+  /// The latest images (up to 100) of a location.
+  static Future<List<AiMedia>> list({String? locationId}) async =>
+      aiMediaList(await _api.get('/ai-media${_scope(locationId)}'));
+
+  /// An image idea and a caption written for the business, for a post
+  /// [theme] (see kAiThemes; empty or null lets the AI choose). Free.
+  static Future<AiSuggestion> suggest({
+    String? theme,
+    String? locationId,
+  }) async {
+    final res = await _api.post(
+      '/ai-media/suggest${_scope(locationId)}',
+      body: {if (theme != null && theme.isNotEmpty) 'theme': theme},
+      timeout: kAiTimeout,
+    );
+    return AiSuggestion.fromJson(res);
+  }
 
   /// Makes an image from [prompt]. With [reference] (a photo as bytes) the AI
   /// builds on that photo. The file name's ending (jpg, png or webp) must match
@@ -19,15 +38,16 @@ class AiMediaService {
     String prompt, {
     List<int>? reference,
     String referenceName = 'reference.jpg',
+    String? locationId,
   }) async {
     final res = reference == null
         ? await _api.post(
-            '/ai-media',
+            '/ai-media${_scope(locationId)}',
             body: {'prompt': prompt},
             timeout: kAiTimeout,
           )
         : await _api.upload(
-            '/ai-media',
+            '/ai-media${_scope(locationId)}',
             field: 'image',
             bytes: reference,
             filename: referenceName,

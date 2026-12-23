@@ -15,6 +15,7 @@ import 'package:review_flow/screens/admin_plans_screen.dart';
 import 'package:review_flow/screens/admin_support_screen.dart';
 import 'package:review_flow/models/gbp_models.dart';
 import 'package:review_flow/screens/gbp_locations_screen.dart';
+import 'package:review_flow/widgets/ai_suggest_box.dart';
 import 'package:review_flow/widgets/website_card.dart';
 import 'package:review_flow/screens/login_screen.dart';
 import 'package:review_flow/screens/send_location_sheet.dart';
@@ -289,6 +290,10 @@ final Map<String, Widget Function()> _cases = {
   'AssignAgentSheet': () =>
       const AssignAgentSheet(conversationId: 'c1', currentAgent: 'Asha Rao'),
   'SendLocationSheet': () => const SendLocationSheet(),
+  'AiSuggestBox': () => SingleChildScrollView(
+    padding: const EdgeInsets.all(16),
+    child: AiSuggestBox(prompt: TextEditingController()),
+  ),
   'GbpLocationsScreen': () => GbpLocationsScreen(
     load: () async => GbpOverview.fromJson({
       'max_locations': 2,
