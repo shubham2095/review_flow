@@ -36,9 +36,12 @@ class LocationStore {
         selectedId.value = prefs.getString(_key);
       } catch (_) {}
     }
-    locations.value = list;
+    // A location that holds no slot (locked) has no data of its own and cannot
+    // be the active profile, so it is not offered in the switcher.
+    final usable = list.where((l) => l.usable).toList();
+    locations.value = usable;
     final id = selectedId.value;
-    if (id != null && !list.any((l) => l.id == id)) {
+    if (id != null && !usable.any((l) => l.id == id)) {
       await select(null);
     }
   }

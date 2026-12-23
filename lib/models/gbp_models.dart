@@ -34,6 +34,11 @@ class GbpLocation {
     this.isVerified = false,
     this.isHidden = false,
     this.lastSyncedAt,
+    this.connected = true,
+    this.reserved = false,
+    this.locked = false,
+    this.canConnect = false,
+    this.slotNo,
   });
 
   factory GbpLocation.fromJson(Map<String, dynamic> j) {
@@ -51,6 +56,13 @@ class GbpLocation {
       isVerified: j['is_verified'] == true,
       isHidden: j['is_hidden'] == true,
       lastSyncedAt: asDate(j['last_synced_at']),
+      // Plan slots (GET /gbp/overview). A list that does not carry these
+      // fields (GET /gbp/locations) is read as "connected", as before.
+      connected: j['connected'] != false,
+      reserved: j['reserved'] == true,
+      locked: j['locked'] == true,
+      canConnect: j['can_connect'] == true,
+      slotNo: j['slot_no'] == null ? null : asInt(j['slot_no']),
     );
   }
 
@@ -65,6 +77,26 @@ class GbpLocation {
   final bool isVerified;
   final bool isHidden;
   final DateTime? lastSyncedAt;
+
+  /// Whether this location holds one of the plan's location slots. Only a
+  /// connected location can be the active profile.
+  final bool connected;
+
+  /// The slot is kept for this location after a disconnect: only this
+  /// location can take it again.
+  final bool reserved;
+
+  /// Shown but not usable (not connected, so no data of its own).
+  final bool locked;
+
+  /// There is a free slot, or this location already owns one, so Connect works.
+  final bool canConnect;
+
+  /// Which slot it holds (1, 2, ...), when connected or reserved.
+  final int? slotNo;
+
+  /// Can be chosen in the switcher and used as `?location=`.
+  bool get usable => connected && !locked;
 }
 
 class GbpReview {
@@ -212,6 +244,10 @@ class GbpOverview {
     required this.plan,
     required this.lastSyncedAt,
     required this.recentReviews,
+    this.maxLocations,
+    this.slotsUsed = 0,
+    this.slotsConnected = 0,
+    this.slotsAvailable,
   });
 
   factory GbpOverview.fromJson(Map<String, dynamic> j) {
@@ -245,8 +281,24 @@ class GbpOverview {
       recentReviews: asMaps(
         j['recent_reviews'],
       ).map(GbpReview.fromJson).toList(),
+      // null = no limit on the plan.
+      maxLocations: j['max_locations'] == null
+          ? null
+          : asInt(j['max_locations']),
+      slotsUsed: asInt(j['slots_used']),
+      slotsConnected: asInt(j['slots_connected']),
+      slotsAvailable: j['slots_available'] == null
+          ? null
+          : asInt(j['slots_available']),
     );
   }
+
+  /// The plan's location limit (null = unlimited) and how many slots are
+  /// taken, connected, and still free (null = unlimited).
+  final int? maxLocations;
+  final int slotsUsed;
+  final int slotsConnected;
+  final int? slotsAvailable;
 
   final List<GbpLocation> locations;
   final List<GbpLocation> hiddenLocations;
