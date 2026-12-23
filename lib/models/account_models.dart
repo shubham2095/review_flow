@@ -136,6 +136,42 @@ class CreditsInfo {
   final List<CreditEntry> ledger;
 }
 
+/// "1 month", "6 months", "1 year", "2 years" from a count of months: the same
+/// wording the server prints on the receipt.
+String durationLabelForMonths(int months) {
+  if (months <= 0) return '';
+  if (months % 12 == 0) {
+    final years = months ~/ 12;
+    return years == 1 ? '1 year' : '$years years';
+  }
+  return months == 1 ? '1 month' : '$months months';
+}
+
+/// How long the purchase covers, in words, or '' when it cannot be told.
+///
+/// The server records the months bought (`billing_months`) and the period's
+/// dates. The months win; without them the span between the dates is used. The
+/// plan's base period ("monthly", "yearly") is NOT used: a monthly-priced plan
+/// bought for 6 months must never read "monthly" (older receipts carry that
+/// wrong word, so it is ignored). A receipt that already says "6 months" in
+/// words ([label]) is kept.
+String invoiceDuration({
+  int? months,
+  DateTime? start,
+  DateTime? end,
+  String label = '',
+}) {
+  if (months != null && months > 0) return durationLabelForMonths(months);
+  if (start != null && end != null) {
+    final span = (end.year - start.year) * 12 + (end.month - start.month);
+    if (span > 0) return durationLabelForMonths(span);
+  }
+  final text = label.trim();
+  return RegExp(r'^\d+\s+(month|year)s?$', caseSensitive: false).hasMatch(text)
+      ? text
+      : '';
+}
+
 class BillingInvoice {
   BillingInvoice({
     required this.number,
@@ -143,21 +179,61 @@ class BillingInvoice {
     required this.total,
     this.issuedAt,
     this.paidAt,
+    this.planName = '',
+    this.duration = '',
+    this.periodStart,
+    this.periodEnd,
   });
 
-  factory BillingInvoice.fromJson(Map<String, dynamic> j) => BillingInvoice(
-    number: asStr(j['number']),
-    status: asStr(j['status']),
-    total: asStr(j['total']),
-    issuedAt: asDate(j['issued_at']),
-    paidAt: asDate(j['paid_at']),
-  );
+  factory BillingInvoice.fromJson(Map<String, dynamic> j) {
+    final meta = asMap(j['meta']);
+    final months = meta['billing_months'] == null
+        ? null
+        : asInt(meta['billing_months']);
+    final start = asDate(meta['period_start']);
+    final end = asDate(meta['period_end']);
+    return BillingInvoice(
+      number: asStr(j['number']),
+      status: asStr(j['status']),
+      total: asStr(j['total']),
+      issuedAt: asDate(j['issued_at']),
+      paidAt: asDate(j['paid_at']),
+      planName: asStr(meta['plan_name']),
+      duration: invoiceDuration(
+        months: months,
+        start: start,
+        end: end,
+        label: asStr(meta['billing_period']),
+      ),
+      periodStart: start,
+      periodEnd: end,
+    );
+  }
 
   final String number;
   final String status;
   final String total;
   final DateTime? issuedAt;
   final DateTime? paidAt;
+
+  /// The plan on the receipt ("Growth").
+  final String planName;
+
+  /// What it covers in words ("6 months"), or '' when unknown.
+  final String duration;
+
+  /// The dates the purchase covers.
+  final DateTime? periodStart;
+  final DateTime? periodEnd;
+
+  /// "Growth plan, 6 months", or whatever part is known.
+  String get planLine {
+    final parts = [
+      if (planName.isNotEmpty) '$planName plan',
+      if (duration.isNotEmpty) duration,
+    ];
+    return parts.join(', ');
+  }
 }
 
 class SupportTicket {

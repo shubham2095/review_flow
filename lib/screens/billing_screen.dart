@@ -126,7 +126,8 @@ class _BillingScreenState extends State<BillingScreen> {
                       FadeIn(delay: 80, child: _CreditsCard(credits: credits)),
                     if (_invoices.isNotEmpty) ...[
                       const _Title('Payment history'),
-                      for (final inv in _invoices) _InvoiceRow(invoice: inv),
+                      for (final inv in _invoices)
+                        BillingInvoiceRow(invoice: inv),
                     ],
                   ],
                 ],
@@ -431,8 +432,8 @@ class _CreditsCard extends StatelessWidget {
   }
 }
 
-class _InvoiceRow extends StatelessWidget {
-  const _InvoiceRow({required this.invoice});
+class BillingInvoiceRow extends StatelessWidget {
+  const BillingInvoiceRow({super.key, required this.invoice});
 
   final BillingInvoice invoice;
 
@@ -466,6 +467,29 @@ class _InvoiceRow extends StatelessWidget {
                     color: muted,
                   ),
                 ),
+                // What was bought and for how long (the real duration, never
+                // "monthly" for a 6 month purchase).
+                if (invoice.planLine.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      invoice.planLine,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: inkSoft,
+                      ),
+                    ),
+                  ),
+                if (invoice.periodStart != null && invoice.periodEnd != null)
+                  Text(
+                    '${fmtDate(invoice.periodStart!)} to '
+                    '${fmtDate(invoice.periodEnd!)}',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 11.5,
+                      color: muted,
+                    ),
+                  ),
               ],
             ),
           ),

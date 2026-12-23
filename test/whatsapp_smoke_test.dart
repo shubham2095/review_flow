@@ -13,6 +13,8 @@ import 'package:review_flow/screens/admin_dashboard_screen.dart';
 import 'package:review_flow/screens/admin_payments_screen.dart';
 import 'package:review_flow/screens/admin_plans_screen.dart';
 import 'package:review_flow/screens/admin_support_screen.dart';
+import 'package:review_flow/models/account_models.dart';
+import 'package:review_flow/screens/billing_screen.dart';
 import 'package:review_flow/models/gbp_models.dart';
 import 'package:review_flow/screens/gbp_locations_screen.dart';
 import 'package:review_flow/widgets/ai_suggest_box.dart';
@@ -290,6 +292,23 @@ final Map<String, Widget Function()> _cases = {
   'AssignAgentSheet': () =>
       const AssignAgentSheet(conversationId: 'c1', currentAgent: 'Asha Rao'),
   'SendLocationSheet': () => const SendLocationSheet(),
+  'BillingInvoiceRow': () => Padding(
+    padding: const EdgeInsets.all(16),
+    child: BillingInvoiceRow(
+      invoice: BillingInvoice.fromJson({
+        'number': 'INV-2026-000123',
+        'status': 'paid',
+        'total': '₹5,310.00',
+        'issued_at': '2026-12-12T10:00:00+05:30',
+        'meta': {
+          'plan_name': 'Growth Plus Business Premium',
+          'billing_months': 18,
+          'period_start': '2026-12-12',
+          'period_end': '2028-06-12',
+        },
+      }),
+    ),
+  ),
   'AiSuggestBox': () => SingleChildScrollView(
     padding: const EdgeInsets.all(16),
     child: AiSuggestBox(prompt: TextEditingController()),
