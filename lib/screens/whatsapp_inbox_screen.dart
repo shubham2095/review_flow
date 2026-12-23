@@ -12,6 +12,7 @@ import '../services/whatsapp_service.dart';
 import '../theme/brand.dart';
 import '../widgets/date_format.dart';
 import '../widgets/fade_in.dart';
+import '../widgets/hot_scan_bar.dart';
 import '../widgets/offline_banner.dart';
 import '../widgets/pressable.dart';
 import '../widgets/skeleton.dart';
@@ -583,6 +584,7 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
                 ],
               ),
             ),
+            if (_filter == InboxFilter.hot) HotScanBar(onScanned: _load),
             Expanded(
               child: Stack(
                 children: [

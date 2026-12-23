@@ -15,16 +15,19 @@ import '../models/agents_models.dart';
 import '../models/whatsapp_models.dart';
 import '../services/access_problem.dart';
 import '../services/api_service.dart';
+import '../services/nav_access.dart';
 import '../services/session.dart';
 import '../services/wa_drafts.dart';
 import '../services/whatsapp_service.dart';
 import '../theme/brand.dart';
 import '../widgets/date_format.dart';
 import '../widgets/linkified_text.dart';
+import '../widgets/location_tile.dart';
 import '../widgets/offline_banner.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/state_view.dart';
 import '../widgets/wa_ui.dart';
+import 'send_location_sheet.dart';
 import 'whatsapp_contact_info_sheet.dart';
 import 'whatsapp_template_picker.dart';
 
@@ -306,7 +309,145 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
   /// A message the server accepted goes to the bottom straight away.
   void _added(WaMessage m) {
     setState(() => _messages = [m, ..._messages]);
+    _manualReplySent();
     _jumpToLatest();
+  }
+
+  // ---- The AI chatbot in this chat -------------------------------------
+
+  /// The server pauses the AI chatbot for 15 minutes after every reply written
+  /// by a person (text, file, location, template); this mirrors it here.
+  void _manualReplySent() {
+    _c.botPausedUntil = DateTime.now().add(const Duration(minutes: 15));
+  }
+
+  bool get _botPaused => _c.botPausedAt(DateTime.now());
+
+  /// Pausing the AI is for people who may reply in this chat.
+  bool get _mayReply =>
+      navAllowed(Session.current, const NavRule(perm: 'conversations.reply'));
+
+  bool _botBusy = false;
+
+  Future<void> _toggleBot() async {
+    if (_botBusy) return;
+    final pause = !_botPaused;
+    setState(() => _botBusy = true);
+    try {
+      final until = await WhatsAppService.setBot(_c.id, pause: pause);
+      if (!mounted) return;
+      setState(() {
+        _c.botPausedUntil = until;
+        _botBusy = false;
+      });
+      _snack(
+        pause
+            ? (until == null
+                  ? 'The AI chatbot is paused in this chat.'
+                  : 'The AI chatbot is paused in this chat. It turns back '
+                        'on by itself at ${_clock(until)}.')
+            : 'The AI chatbot is back on in this chat.',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      HapticFeedback.lightImpact();
+      setState(() => _botBusy = false);
+      _snack(errorLine(e));
+    }
+  }
+
+  /// The customer was taken off the Hot List from the contact card.
+  void _hotRemoved() {
+    if (!mounted) return;
+    setState(() => _c.contact = _c.contact.withoutHot());
+    _snack('${_c.contact.title} is off the Hot List.');
+  }
+
+  /// "AI on" or "AI paused" in the top bar: tap to pause or resume the AI
+  /// chatbot in this chat.
+  Widget _botChip() {
+    final paused = _botPaused;
+    final color = paused ? warn : good;
+    return Semantics(
+      button: true,
+      label: paused
+          ? 'AI chatbot is paused in this chat. Tap to turn it back on.'
+          : 'AI chatbot is on in this chat. Tap to pause it.',
+      excludeSemantics: true,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: _botBusy ? null : _toggleBot,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
+          alignment: Alignment.center,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.13),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_botBusy)
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                else
+                  Icon(
+                    paused
+                        ? Icons.pause_circle_rounded
+                        : Icons.smart_toy_rounded,
+                    size: 16,
+                    color: color,
+                  ),
+                const SizedBox(width: 5),
+                Text(
+                  paused ? 'AI paused' : 'AI on',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: color,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _sendLocation() async {
+    final picked = await showModalBottomSheet<PickedLocation>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (_) => const SendLocationSheet(),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _sending = true);
+    try {
+      _added(
+        await WhatsAppService.sendLocation(
+          _c.id,
+          latitude: picked.latitude,
+          longitude: picked.longitude,
+          name: picked.name,
+          address: picked.address,
+        ),
+      );
+    } catch (e) {
+      HapticFeedback.lightImpact();
+      _snack(errorLine(e));
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
   }
 
   /// The text appears at the bottom at once (with a clock) and the box is free
@@ -336,6 +477,7 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
         _pending.remove(p);
         _messages = [m, ..._messages];
       });
+      _manualReplySent();
       // Sent: the saved draft is done with, unless something new is being typed.
       if (_input.text.trim().isEmpty && _pending.isEmpty) {
         WaDrafts.clear(_userId, _c.id);
@@ -438,11 +580,21 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
               color: const Color(0xFF3B5BDB),
               onTap: () => Navigator.pop(ctx, 'document'),
             ),
+            _AttachOption(
+              icon: Icons.location_on_rounded,
+              label: 'Location',
+              color: const Color(0xFF2B8A3E),
+              onTap: () => Navigator.pop(ctx, 'location'),
+            ),
           ],
         ),
       ),
     );
     if (choice == null) return;
+    if (choice == 'location') {
+      await _sendLocation();
+      return;
+    }
 
     List<int>? bytes;
     var name = '';
@@ -636,6 +788,7 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
             windowExpiresAt: c.windowExpiresAt,
             numberLabel: c.numberLabel,
             agentName: _agentOverride!,
+            botPausedUntil: c.botPausedUntil,
           );
     final result = await showModalBottomSheet<AssignResult>(
       context: context,
@@ -644,7 +797,10 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
-      builder: (_) => WhatsAppContactInfoSheet(conversation: shown),
+      builder: (_) => WhatsAppContactInfoSheet(
+        conversation: shown,
+        onHotRemoved: _hotRemoved,
+      ),
     );
     if (result == null || !mounted) return;
     setState(() => _agentOverride = result.agentName);
@@ -925,6 +1081,7 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
             ),
           ),
         ),
+        actions: [if (_mayReply) _botChip(), const SizedBox(width: 4)],
       ),
       body: Column(
         children: [
@@ -1147,8 +1304,11 @@ class _Bubble extends StatelessWidget {
     final mine = m.outbound;
     final text = m.body.trim();
     final hasMedia = m.attachments.isNotEmpty;
+    final place = m.location;
     final showText =
         text.isNotEmpty &&
+        // The place tile already says it ("📍 Our shop").
+        place == null &&
         // A caption is shown under the media, not twice.
         !(hasMedia && m.attachments.every((a) => a.caption.trim() == text));
 
@@ -1182,6 +1342,7 @@ class _Bubble extends StatelessWidget {
               ),
             ),
           for (final a in m.attachments) _AttachmentView(attachment: a),
+          if (place != null) LocationTile(place: place),
           if (showText)
             LinkifiedText(
               text,
@@ -1191,7 +1352,7 @@ class _Bubble extends StatelessWidget {
                 color: ink,
               ),
             )
-          else if (!hasMedia)
+          else if (!hasMedia && place == null)
             Text(
               m.type.isEmpty ? 'Message' : '[${m.type} message]',
               style: GoogleFonts.plusJakartaSans(

@@ -1,17 +1,29 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../models/whatsapp_models.dart';
 import '../services/access_problem.dart';
 import '../services/api_service.dart';
+import '../services/chatbot_media.dart';
 import '../services/whatsapp_service.dart';
 import '../theme/brand.dart';
+import '../widgets/rule_media_field.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/sheet_notice.dart';
 import '../widgets/state_view.dart';
 import '../widgets/wa_ui.dart';
 import 'whatsapp_template_picker.dart';
+
+const _replyLabels = {
+  'text': 'Text message',
+  'template': 'Template',
+  'image': 'Photo',
+  'video': 'Video',
+  'document': 'Document',
+};
 
 const _matchLabels = {
   'contains': 'Contains',
@@ -262,7 +274,7 @@ class _WhatsAppChatbotScreenState extends State<WhatsAppChatbotScreen> {
             trailing: TextButton.icon(
               onPressed: _busy
                   ? null
-                  : () => _sheet(_RuleSheet(chatbotId: b.id)),
+                  : () => _sheet(RuleSheet(chatbotId: b.id)),
               icon: const Icon(Icons.add_rounded, size: 18),
               label: const Text('Add rule'),
             ),
@@ -288,7 +300,7 @@ class _WhatsAppChatbotScreenState extends State<WhatsAppChatbotScreen> {
                 borderRadius: BorderRadius.circular(20),
                 onTap: _busy
                     ? null
-                    : () => _sheet(_RuleSheet(chatbotId: b.id, rule: r)),
+                    : () => _sheet(RuleSheet(chatbotId: b.id, rule: r)),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
                   child: Row(
@@ -449,9 +461,22 @@ String ruleSentence(WaChatRule r) {
 }
 
 /// What the rule sends back, as one line.
-String ruleReplyLine(WaChatRule r) => r.responseType == 'template'
-    ? 'Sends the template ${r.templateName}'
-    : 'Replies: ${r.responseText}';
+String ruleReplyLine(WaChatRule r) {
+  if (r.responseType == 'template') {
+    return 'Sends the template ${r.templateName}';
+  }
+  if (isRuleMediaType(r.responseType)) {
+    final noun = ruleMediaNoun(r.responseType);
+    final file = r.mediaUrl.isEmpty
+        ? ''
+        : ': ${ruleMediaNameFromUrl(r.mediaUrl)}';
+    final caption = r.responseText.trim().isEmpty
+        ? ''
+        : ', caption "${r.responseText.trim()}"';
+    return 'Sends a $noun$file$caption';
+  }
+  return 'Replies: ${r.responseText}';
+}
 
 /// Does [message] match the rule? An approximation of the server for the
 /// "Try a message" box: it ignores upper and lower case.
@@ -736,17 +761,17 @@ class _ChatbotSettingsSheetState extends State<_ChatbotSettingsSheet> {
   }
 }
 
-class _RuleSheet extends StatefulWidget {
-  const _RuleSheet({required this.chatbotId, this.rule});
+class RuleSheet extends StatefulWidget {
+  const RuleSheet({super.key, required this.chatbotId, this.rule});
 
   final String chatbotId;
   final WaChatRule? rule;
 
   @override
-  State<_RuleSheet> createState() => _RuleSheetState();
+  State<RuleSheet> createState() => _RuleSheetState();
 }
 
-class _RuleSheetState extends State<_RuleSheet> {
+class _RuleSheetState extends State<RuleSheet> {
   late final _keyword = TextEditingController(text: widget.rule?.keyword ?? '');
   late final _text = TextEditingController(
     text: widget.rule?.responseText ?? '',
@@ -757,10 +782,106 @@ class _RuleSheetState extends State<_RuleSheet> {
   late String _match = widget.rule?.matchType ?? 'contains';
   late String _type = widget.rule?.responseType ?? 'text';
   late String _template = widget.rule?.templateName ?? '';
+
+  /// The file an image, video or document rule sends (already uploaded).
+  late String _mediaUrl = widget.rule?.mediaUrl ?? '';
+  String _mediaName = '';
+  bool _uploading = false;
   bool _busy = false;
   String? _notice;
 
   bool get _isNew => widget.rule == null;
+
+  void _setType(String type) {
+    setState(() {
+      // A photo is not a video: a file chosen for another kind is dropped.
+      if (type != _type) {
+        _mediaUrl = '';
+        _mediaName = '';
+      }
+      _type = type;
+      _notice = null;
+    });
+  }
+
+  /// Picks a photo, video or document, checks it, and uploads it. The rule then
+  /// keeps the address the server gives back.
+  Future<void> _pickMedia() async {
+    if (_busy || _uploading) return;
+    final kind = _type;
+    List<int> bytes;
+    var name = '';
+    try {
+      if (kind == 'document') {
+        final file = await FilePicker.pickFile(
+          type: FileType.custom,
+          allowedExtensions: ruleMediaExtensions('document'),
+        );
+        if (file == null) return;
+        name = file.name;
+        bytes = await file.readAsBytes();
+      } else {
+        final picker = ImagePicker();
+        final XFile? picked = kind == 'video'
+            ? await picker.pickVideo(source: ImageSource.gallery)
+            : await picker.pickImage(
+                source: ImageSource.gallery,
+                maxWidth: 1920,
+                imageQuality: 85,
+              );
+        if (picked == null) return;
+        name = kind == 'image' ? ruleImageFileName(picked.name) : picked.name;
+        // Check the size before reading a long video into memory.
+        final early = ruleMediaProblem(kind, name, await picked.length());
+        if (early != null) {
+          if (mounted) setState(() => _notice = early);
+          return;
+        }
+        bytes = await picked.readAsBytes();
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _notice =
+              'Could not open that. Allow access for Eydia in your phone '
+              'settings and try again.',
+        );
+      }
+      return;
+    }
+    final problem = ruleMediaProblem(kind, name, bytes.length);
+    if (problem != null) {
+      if (mounted) setState(() => _notice = problem);
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _uploading = true;
+      _notice = null;
+    });
+    try {
+      final url = await WhatsAppService.uploadRuleMedia(
+        bytes: bytes,
+        filename: name,
+      );
+      if (!mounted) return;
+      setState(() {
+        _uploading = false;
+        // The picker was for [kind]; ignore the result if the type changed.
+        if (_type == kind) {
+          _mediaUrl = url;
+          _mediaName = name;
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      HapticFeedback.lightImpact();
+      setState(() {
+        _uploading = false;
+        _notice = errorLine(e);
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -799,6 +920,10 @@ class _RuleSheetState extends State<_RuleSheet> {
       return 'Write the reply to send.';
     }
     if (_type == 'template' && _template.isEmpty) return 'Choose a template.';
+    if (isRuleMediaType(_type)) {
+      if (_uploading) return 'Wait until the file has finished uploading.';
+      if (_mediaUrl.isEmpty) return 'Choose a ${ruleMediaNoun(_type)} to send.';
+    }
     return null;
   }
 
@@ -821,8 +946,11 @@ class _RuleSheetState extends State<_RuleSheet> {
           keyword: _keyword.text.trim(),
           matchType: _match,
           responseType: _type,
-          responseText: _type == 'text' ? _text.text.trim() : '',
+          responseText: (_type == 'text' || isRuleMediaType(_type))
+              ? _text.text.trim()
+              : '',
           templateName: _type == 'template' ? _template : '',
+          mediaUrl: isRuleMediaType(_type) ? _mediaUrl : '',
           priority: priority,
         );
       } else {
@@ -832,8 +960,11 @@ class _RuleSheetState extends State<_RuleSheet> {
           keyword: _keyword.text.trim(),
           matchType: _match,
           responseType: _type,
-          responseText: _type == 'text' ? _text.text.trim() : '',
+          responseText: (_type == 'text' || isRuleMediaType(_type))
+              ? _text.text.trim()
+              : '',
           templateName: _type == 'template' ? _template : '',
+          mediaUrl: isRuleMediaType(_type) ? _mediaUrl : '',
           priority: priority,
         );
       }
@@ -909,15 +1040,15 @@ class _RuleSheetState extends State<_RuleSheet> {
             onChanged: _busy ? null : (v) => setState(() => _match = v!),
           ),
           const SizedBox(height: 14),
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'text', label: Text('Text reply')),
-              ButtonSegment(value: 'template', label: Text('Template')),
+          DropdownButtonFormField<String>(
+            initialValue: _type,
+            isExpanded: true,
+            decoration: waInputDecoration('Reply with'),
+            items: [
+              for (final e in _replyLabels.entries)
+                DropdownMenuItem(value: e.key, child: Text(e.value)),
             ],
-            selected: {_type},
-            onSelectionChanged: _busy
-                ? null
-                : (s) => setState(() => _type = s.first),
+            onChanged: _busy ? null : (v) => _setType(v!),
           ),
           const SizedBox(height: 12),
           if (_type == 'text')
@@ -928,7 +1059,31 @@ class _RuleSheetState extends State<_RuleSheet> {
               maxLines: 8,
               decoration: waInputDecoration('Reply'),
             )
-          else
+          else if (isRuleMediaType(_type)) ...[
+            RuleMediaField(
+              responseType: _type,
+              url: _mediaUrl,
+              name: _mediaName,
+              uploading: _uploading,
+              onPick: _pickMedia,
+              onClear: () => setState(() {
+                _mediaUrl = '';
+                _mediaName = '';
+              }),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _text,
+              enabled: !_busy,
+              minLines: 1,
+              maxLines: 4,
+              maxLength: 1024,
+              decoration: waInputDecoration(
+                'Caption (optional)',
+                helper: 'Shown under the ${ruleMediaNoun(_type)}.',
+              ),
+            ),
+          ] else
             OutlinedButton.icon(
               onPressed: _busy ? null : _pickTemplate,
               icon: const Icon(Icons.description_outlined, size: 18),

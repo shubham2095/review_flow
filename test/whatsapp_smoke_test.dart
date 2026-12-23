@@ -14,6 +14,9 @@ import 'package:review_flow/screens/admin_payments_screen.dart';
 import 'package:review_flow/screens/admin_plans_screen.dart';
 import 'package:review_flow/screens/admin_support_screen.dart';
 import 'package:review_flow/screens/login_screen.dart';
+import 'package:review_flow/screens/send_location_sheet.dart';
+import 'package:review_flow/widgets/hot_lead_card.dart';
+import 'package:review_flow/widgets/location_tile.dart';
 import 'package:review_flow/widgets/otp_sign_in_form.dart';
 import 'package:review_flow/screens/plan_gate_screen.dart';
 import 'package:review_flow/screens/profile_screen.dart';
@@ -282,6 +285,32 @@ final Map<String, Widget Function()> _cases = {
   ),
   'AssignAgentSheet': () =>
       const AssignAgentSheet(conversationId: 'c1', currentAgent: 'Asha Rao'),
+  'SendLocationSheet': () => const SendLocationSheet(),
+  'RuleSheet (photo rule)': () => RuleSheet(
+    chatbotId: 'b1',
+    rule: WaChatRule.fromJson({
+      'id': 'r1',
+      'keyword': 'menu',
+      'response_type': 'document',
+      'response_text': 'Our menu card',
+      'media_url': 'https://eydia.in/media/a/a-long-menu-card-file-name.pdf',
+    }),
+  ),
+  'HotLeadCard': () => HotLeadCard(
+    contactId: 'c1',
+    name: 'Priya',
+    score: 87,
+    reason: 'Asked for the price twice and wants to visit the shop today.',
+    onRemoved: () {},
+  ),
+  'LocationTile': () => const LocationTile(
+    place: WaLocation(
+      latitude: 19.076,
+      longitude: 72.8777,
+      name: 'Our shop on a very long road name that wraps',
+      address: 'MG Road, Mumbai, Maharashtra',
+    ),
+  ),
   'LoginScreen': () => LoginScreen(onLoggedIn: () {}),
   'OtpSignInForm': () =>
       SingleChildScrollView(child: OtpSignInForm(onSignedIn: () {})),

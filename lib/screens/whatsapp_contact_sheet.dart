@@ -8,6 +8,7 @@ import '../services/access_problem.dart';
 import '../services/whatsapp_service.dart';
 import '../theme/brand.dart';
 import '../widgets/date_format.dart';
+import '../widgets/hot_lead_card.dart';
 import '../widgets/sheet_notice.dart';
 import '../widgets/wa_ui.dart';
 
@@ -322,23 +323,16 @@ class _WhatsAppContactSheetState extends State<WhatsAppContactSheet> {
             ),
           ],
         ),
-        if (c.isHot && c.hotReason.isNotEmpty) ...[
+        if (c.isHot) ...[
           const SizedBox(height: 14),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: bad.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Text(
-              c.hotReason,
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 12.5,
-                color: ink,
-                height: 1.4,
-              ),
-            ),
+          HotLeadCard(
+            contactId: c.id,
+            name: c.title,
+            score: c.hotScore,
+            reason: c.hotReason,
+            // Closes with a line the Contacts list shows, then reloads.
+            onRemoved: () =>
+                Navigator.of(context).pop('${c.title} is off the Hot List.'),
           ),
         ],
         const SizedBox(height: 16),

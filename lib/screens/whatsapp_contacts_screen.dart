@@ -10,6 +10,7 @@ import '../services/whatsapp_service.dart';
 import '../theme/brand.dart';
 import '../widgets/text_scale.dart';
 import '../widgets/fade_in.dart';
+import '../widgets/hot_scan_bar.dart';
 import '../widgets/offline_banner.dart';
 import '../widgets/pressable.dart';
 import '../widgets/skeleton.dart';
@@ -374,6 +375,7 @@ class _WhatsAppContactsScreenState extends State<WhatsAppContactsScreen> {
                 ],
               ),
             ),
+            if (_filter == _Filter.hot) HotScanBar(onScanned: _load),
             Expanded(child: _body()),
           ],
         ),

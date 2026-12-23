@@ -98,6 +98,7 @@ class WaContact {
     this.phone = '',
     this.isHot = false,
     this.hotReason = '',
+    this.hotScore,
   });
 
   factory WaContact.fromJson(Map<String, dynamic> j) => WaContact(
@@ -106,6 +107,7 @@ class WaContact {
     phone: asStr(j['phone']).isEmpty ? asStr(j['wa_id']) : asStr(j['phone']),
     isHot: j['is_hot'] == true,
     hotReason: asStr(j['hot_reason']),
+    hotScore: j['hot_score'] == null ? null : asInt(j['hot_score']),
   );
 
   final String id;
@@ -113,6 +115,13 @@ class WaContact {
   final String phone;
   final bool isHot;
   final String hotReason;
+
+  /// The AI's 0 to 100 score for how ready the customer is to buy.
+  final int? hotScore;
+
+  /// The same person with the hot mark taken off (the contact is kept).
+  WaContact withoutHot() =>
+      WaContact(id: id, name: name, phone: phone, isHot: false);
 
   /// Name when there is one, otherwise the number.
   String get title => name.trim().isNotEmpty
@@ -132,6 +141,7 @@ class WaConversation {
     this.windowExpiresAt,
     this.numberLabel = '',
     this.agentName = '',
+    this.botPausedUntil,
   });
 
   factory WaConversation.fromJson(Map<String, dynamic> j) {
@@ -147,14 +157,26 @@ class WaConversation {
       windowExpiresAt: asDate(j['window_expires_at']),
       numberLabel: asStr(number['display_phone_number']),
       agentName: asStr(asMap(j['assigned_agent'])['name']),
+      botPausedUntil: asDate(j['bot_paused_until']),
     );
   }
 
   final String id;
   final String status;
   int unread;
-  final WaContact contact;
+
+  /// Mutable: taking the hot mark off changes it in the open chat.
+  WaContact contact;
   final String preview;
+
+  /// The AI chatbot stays quiet in this chat until this time (a manual reply
+  /// pauses it for 15 minutes; Pause and Resume set or clear it). Null or past
+  /// means the AI is on.
+  DateTime? botPausedUntil;
+
+  /// Whether the AI chatbot is paused for this chat at [now].
+  bool botPausedAt(DateTime now) =>
+      botPausedUntil != null && botPausedUntil!.isAfter(now);
 
   /// Mutable: a new customer message re-opens the 24-hour window.
   bool windowOpen;
@@ -220,6 +242,7 @@ class WaMessage {
     required this.errorMessage,
     this.senderName = '',
     this.createdAt,
+    this.location,
   });
 
   factory WaMessage.fromJson(Map<String, dynamic> j) => WaMessage(
@@ -232,7 +255,11 @@ class WaMessage {
     errorMessage: asStr(j['error_message']),
     senderName: asStr(asMap(j['sender'])['name']),
     createdAt: asDate(j['created_at']),
+    location: WaLocation.tryParse(j['location']),
   );
+
+  /// A shared place, for a message of type "location".
+  final WaLocation? location;
 
   final String id;
   final bool outbound;
@@ -247,6 +274,50 @@ class WaMessage {
   final DateTime? createdAt;
 
   bool get failed => status == 'failed';
+}
+
+/// A place sent in a chat (coordinates, and a name and address when given).
+class WaLocation {
+  const WaLocation({
+    required this.latitude,
+    required this.longitude,
+    this.name = '',
+    this.address = '',
+  });
+
+  /// Null when [raw] is not a place with usable coordinates.
+  static WaLocation? tryParse(dynamic raw) {
+    if (raw is! Map) return null;
+    final lat = num.tryParse(raw['latitude']?.toString() ?? '');
+    final lng = num.tryParse(raw['longitude']?.toString() ?? '');
+    if (lat == null || lng == null) return null;
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+    return WaLocation(
+      latitude: lat.toDouble(),
+      longitude: lng.toDouble(),
+      name: asStr(raw['name']),
+      address: asStr(raw['address']),
+    );
+  }
+
+  final double latitude;
+  final double longitude;
+  final String name;
+  final String address;
+
+  /// "19.07600, 72.87770".
+  String get coordinates =>
+      '${latitude.toStringAsFixed(5)}, ${longitude.toStringAsFixed(5)}';
+
+  /// What to call it: the name, else the address, else the coordinates.
+  String get title => name.trim().isNotEmpty
+      ? name.trim()
+      : (address.trim().isNotEmpty ? address.trim() : coordinates);
+
+  /// Opens the place in Google Maps.
+  Uri get mapsUri => Uri.parse(
+    'https://www.google.com/maps/search/?api=1&query=$latitude,$longitude',
+  );
 }
 
 class WaMessagePage {
@@ -423,6 +494,7 @@ class WaContactRecord {
     required this.optedOut,
     this.lastInteractionAt,
     this.agentName = '',
+    this.hotScore,
   });
 
   factory WaContactRecord.fromJson(Map<String, dynamic> j) => WaContactRecord(
@@ -439,6 +511,7 @@ class WaContactRecord {
     optedOut: j['opted_out'] == true || j['opted_out'] == 1,
     lastInteractionAt: asDate(j['last_interaction_at']),
     agentName: asStr(asMap(j['assigned_agent'])['name']),
+    hotScore: j['hot_score'] == null ? null : asInt(j['hot_score']),
   );
 
   final String id;
@@ -450,6 +523,9 @@ class WaContactRecord {
   final String source;
   final bool isHot;
   final String hotReason;
+
+  /// The AI's 0 to 100 score for how ready the customer is to buy.
+  final int? hotScore;
   final bool isBlocked;
   final bool optedOut;
   final DateTime? lastInteractionAt;
@@ -720,9 +796,11 @@ class WaChatRule {
     required this.templateName,
     required this.priority,
     required this.isActive,
+    this.mediaUrl = '',
   });
 
   factory WaChatRule.fromJson(Map<String, dynamic> j) => WaChatRule(
+    mediaUrl: asStr(j['media_url']),
     id: asStr(j['id']),
     keyword: asStr(j['keyword']),
     matchType: asStr(j['match_type']).isEmpty
@@ -743,10 +821,15 @@ class WaChatRule {
   /// exact, contains, starts_with or regex.
   final String matchType;
 
-  /// text or template.
+  /// text, template, image, video or document.
   final String responseType;
+
+  /// The reply text; for image, video and document it is the caption.
   final String responseText;
   final String templateName;
+
+  /// The file sent by an image, video or document rule.
+  final String mediaUrl;
   final int priority;
   final bool isActive;
 }

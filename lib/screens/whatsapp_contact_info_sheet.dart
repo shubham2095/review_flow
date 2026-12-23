@@ -7,6 +7,7 @@ import '../models/agents_models.dart';
 import '../models/whatsapp_models.dart';
 import '../theme/brand.dart';
 import '../widgets/date_format.dart';
+import '../widgets/hot_lead_card.dart';
 import '../widgets/wa_ui.dart';
 import 'assign_agent_sheet.dart';
 
@@ -14,9 +15,16 @@ import 'assign_agent_sheet.dart';
 /// lead reason and where the 24-hour reply window stands. Editing contacts
 /// stays in the Contacts tab.
 class WhatsAppContactInfoSheet extends StatelessWidget {
-  const WhatsAppContactInfoSheet({super.key, required this.conversation});
+  const WhatsAppContactInfoSheet({
+    super.key,
+    required this.conversation,
+    this.onHotRemoved,
+  });
 
   final WaConversation conversation;
+
+  /// Called after the hot mark was taken off, so the open chat can update.
+  final VoidCallback? onHotRemoved;
 
   Future<void> _call(BuildContext context, String phone) async {
     final digits = phone.replaceAll(RegExp(r'\D'), '');
@@ -101,23 +109,17 @@ class WhatsAppContactInfoSheet extends StatelessWidget {
               ),
             ],
           ),
-          if (contact.isHot && contact.hotReason.isNotEmpty) ...[
+          if (contact.isHot) ...[
             const SizedBox(height: 14),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: bad.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                contact.hotReason,
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 12.5,
-                  color: ink,
-                  height: 1.4,
-                ),
-              ),
+            HotLeadCard(
+              contactId: contact.id,
+              name: contact.name,
+              score: contact.hotScore,
+              reason: contact.hotReason,
+              onRemoved: () {
+                onHotRemoved?.call();
+                Navigator.of(context).pop();
+              },
             ),
           ],
           if (open && until != null) ...[

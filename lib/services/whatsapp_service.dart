@@ -191,6 +191,37 @@ class WhatsAppService {
     ),
   );
 
+  /// A place on the map. The 24-hour window must be open (the server refuses
+  /// with 422 otherwise). Like any manual reply it pauses the AI chatbot in
+  /// this chat for 15 minutes.
+  static Future<WaMessage> sendLocation(
+    String id, {
+    required double latitude,
+    required double longitude,
+    String name = '',
+    String address = '',
+  }) async => _message(
+    await _api.post(
+      '/whatsapp/conversations/$id/send-location',
+      body: {
+        'latitude': latitude,
+        'longitude': longitude,
+        if (name.isNotEmpty) 'name': name,
+        if (address.isNotEmpty) 'address': address,
+      },
+    ),
+  );
+
+  /// Pauses ([pause] true) or resumes the AI chatbot in one chat. Returns when
+  /// it will be back on by itself (null when it is on now).
+  static Future<DateTime?> setBot(String id, {required bool pause}) async {
+    final res = await _api.post(
+      '/whatsapp/conversations/$id/bot',
+      body: {'action': pause ? 'pause' : 'resume'},
+    );
+    return res['bot_paused'] == true ? asDate(res['bot_paused_until']) : null;
+  }
+
   /// Removes the message from Eydia only: it stays on the customer's phone.
   static Future<void> deleteMessage(String id, String messageId) async {
     await _api.delete('/whatsapp/conversations/$id/messages/$messageId');
@@ -280,6 +311,24 @@ class WhatsAppService {
 
   static Future<void> deleteContact(String id) async {
     await _api.delete('/contacts/$id');
+  }
+
+  /// Takes the contact off the Hot List and clears the AI's score; the contact
+  /// itself is kept.
+  static Future<WaContactRecord> unhotContact(String id) async {
+    final res = await _api.post('/contacts/$id/unhot');
+    return WaContactRecord.fromJson(asMap(res['contact']));
+  }
+
+  /// Asks the AI to look through recent chats for customers ready to buy. The
+  /// server does it in the background, so the answer is only a line of text
+  /// ("...new ones will appear here shortly"), not a count.
+  static Future<String> scanHotLeads() async {
+    final res = await _api.post('/whatsapp/hot-list/scan');
+    final text = asStr(res['message']);
+    return text.isEmpty
+        ? 'Scanning your chats for hot leads. New ones will appear shortly.'
+        : text;
   }
 
   // ---- Blacklist ----
@@ -600,6 +649,7 @@ class WhatsAppService {
     String? responseType,
     String? responseText,
     String? templateName,
+    String? mediaUrl,
     int? priority,
     bool? active,
   }) => {
@@ -608,6 +658,7 @@ class WhatsAppService {
     'response_type': ?responseType,
     'response_text': ?responseText,
     'template_name': ?templateName,
+    'media_url': ?mediaUrl,
     'priority': ?priority,
     'is_active': ?active,
   };
@@ -619,6 +670,7 @@ class WhatsAppService {
     required String responseType,
     String responseText = '',
     String templateName = '',
+    String mediaUrl = '',
     int priority = 0,
   }) async => WaChatRule.fromJson(
     asMap(
@@ -630,11 +682,32 @@ class WhatsAppService {
           responseType: responseType,
           responseText: responseText,
           templateName: templateName,
+          mediaUrl: mediaUrl,
           priority: priority,
         ),
       ))['rule'],
     ),
   );
+
+  /// Uploads the file an image, video or document rule sends (16 MB at most;
+  /// jpg, png, webp, mp4, 3gp, pdf, doc, xls, ppt and the "x" forms). Returns
+  /// the address to put in the rule's `media_url`.
+  static Future<String> uploadRuleMedia({
+    required List<int> bytes,
+    required String filename,
+  }) async {
+    final res = await _api.upload(
+      '/chatbots/upload-media',
+      field: 'file',
+      bytes: bytes,
+      filename: filename,
+    );
+    final url = asStr(res['url']);
+    if (url.isEmpty) {
+      throw ApiException('The file could not be uploaded. Please try again.');
+    }
+    return url;
+  }
 
   static Future<WaChatRule> updateRule(
     String chatbotId,
@@ -644,6 +717,7 @@ class WhatsAppService {
     String? responseType,
     String? responseText,
     String? templateName,
+    String? mediaUrl,
     int? priority,
     bool? active,
   }) async => WaChatRule.fromJson(
@@ -656,6 +730,7 @@ class WhatsAppService {
           responseType: responseType,
           responseText: responseText,
           templateName: templateName,
+          mediaUrl: mediaUrl,
           priority: priority,
           active: active,
         ),
