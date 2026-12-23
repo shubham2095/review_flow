@@ -176,6 +176,27 @@ class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
     );
   }
 
+  /// Frees every location slot of a company and disconnects all their synced
+  /// locations, so they can connect again and choose afresh (support tool for
+  /// a company that connected the wrong locations). Nothing is deleted and the
+  /// plan's limit does not change.
+  Future<void> _resetLocations(AdminCompany c) async {
+    final ok = await adminConfirm(
+      context,
+      title: 'Reset the locations of ${c.name}?',
+      text:
+          'Every location slot is freed and all their synced locations are '
+          'disconnected. Nothing is deleted, and their plan limit does not '
+          'change. They can connect again and choose which locations to use.',
+      action: 'Reset locations',
+      danger: true,
+    );
+    if (!ok) return;
+    await _run(c, () async {
+      _snack(await AdminService.resetLocations(c.id));
+    }, '');
+  }
+
   Future<void> _delete(AdminCompany c) async {
     final ok = await adminConfirm(
       context,
@@ -208,7 +229,7 @@ class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
   Future<void> _details(AdminCompany c) async {
     final action = await showAdminSheet<String>(
       context,
-      (_) => _CompanyDetails(company: c),
+      (_) => CompanyDetailsSheet(company: c),
     );
     if (action == null || !mounted) return;
     switch (action) {
@@ -222,6 +243,8 @@ class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
         await showAdminSheet<void>(context, (_) => _UsersSheet(company: c));
       case 'toggle':
         await _toggle(c);
+      case 'reset':
+        await _resetLocations(c);
     }
   }
 
@@ -353,6 +376,7 @@ class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
                             (_) => _UsersSheet(company: list[i]),
                           ),
                           onToggle: () => _toggle(list[i]),
+                          onResetLocations: () => _resetLocations(list[i]),
                           onDelete: () => _delete(list[i]),
                         ),
                       ),
@@ -373,6 +397,7 @@ class _CompanyCard extends StatelessWidget {
     required this.onCredits,
     required this.onUsers,
     required this.onToggle,
+    required this.onResetLocations,
     required this.onDelete,
   });
 
@@ -384,6 +409,7 @@ class _CompanyCard extends StatelessWidget {
   final VoidCallback onCredits;
   final VoidCallback onUsers;
   final VoidCallback onToggle;
+  final VoidCallback onResetLocations;
   final VoidCallback onDelete;
 
   @override
@@ -444,6 +470,8 @@ class _CompanyCard extends StatelessWidget {
                               onUsers();
                             case 'toggle':
                               onToggle();
+                            case 'reset':
+                              onResetLocations();
                             case 'delete':
                               onDelete();
                           }
@@ -468,6 +496,10 @@ class _CompanyCard extends StatelessWidget {
                           PopupMenuItem(
                             value: 'toggle',
                             child: Text(c.suspended ? 'Reactivate' : 'Suspend'),
+                          ),
+                          const PopupMenuItem(
+                            value: 'reset',
+                            child: Text('Reset locations'),
                           ),
                           const PopupMenuItem(
                             value: 'delete',
@@ -533,8 +565,8 @@ class _CompanyCard extends StatelessWidget {
 
 /// Everything about one company in one place, with a button for each thing
 /// that can be done. Pops with the action's name.
-class _CompanyDetails extends StatelessWidget {
-  const _CompanyDetails({required this.company});
+class CompanyDetailsSheet extends StatelessWidget {
+  const CompanyDetailsSheet({super.key, required this.company});
 
   final AdminCompany company;
 
@@ -618,6 +650,11 @@ class _CompanyDetails extends StatelessWidget {
                   onPressed: () => Navigator.pop(context, 'edit'),
                   icon: const Icon(Icons.edit_rounded, size: 18),
                   label: const Text('Edit'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.pop(context, 'reset'),
+                  icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                  label: const Text('Reset locations'),
                 ),
               ],
             ),

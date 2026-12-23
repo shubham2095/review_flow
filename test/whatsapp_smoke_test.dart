@@ -14,6 +14,8 @@ import 'package:review_flow/screens/admin_payments_screen.dart';
 import 'package:review_flow/screens/admin_plans_screen.dart';
 import 'package:review_flow/screens/admin_support_screen.dart';
 import 'package:review_flow/models/account_models.dart';
+import 'package:review_flow/models/admin_ai_models.dart';
+import 'package:review_flow/screens/admin_ai_insights_screen.dart';
 import 'package:review_flow/screens/billing_screen.dart';
 import 'package:review_flow/models/gbp_models.dart';
 import 'package:review_flow/screens/gbp_locations_screen.dart';
@@ -292,6 +294,55 @@ final Map<String, Widget Function()> _cases = {
   'AssignAgentSheet': () =>
       const AssignAgentSheet(conversationId: 'c1', currentAgent: 'Asha Rao'),
   'SendLocationSheet': () => const SendLocationSheet(),
+  'AdminAiInsightsScreen': () => AdminAiInsightsScreen(
+    load: (range) async => AdminAiInsights.fromJson({
+      'range': range,
+      'usd_to_inr': 88,
+      'totals': {
+        'range': {'usd': 8.12, 'inr': 714.86},
+        'today': {'usd': 0.2, 'inr': 17.6},
+        'month_to_date': {'usd': 5.5, 'inr': 484},
+        'all_time': {'usd': 1234.5, 'inr': 108636},
+      },
+      'by_provider': [
+        {
+          'provider': 'anthropic',
+          'calls': 1200,
+          'input_tokens': 2500000,
+          'output_tokens': 400000,
+          'images': 30,
+          'cost_usd': 6.5,
+          'cost_inr': 572,
+        },
+      ],
+      'by_model': [
+        {
+          'provider': 'anthropic',
+          'model': 'claude-opus-5-with-a-very-long-model-name',
+          'calls': 3,
+          'cost_usd': 1,
+          'cost_inr': 88,
+        },
+      ],
+      'images': {
+        'count': 3,
+        'total': {'usd': 1, 'inr': 88},
+      },
+      'daily': [
+        for (var i = 0; i < 30; i++) {'date': '2026-12-01', 'cost_usd': i / 10},
+      ],
+      'providers': {
+        'gemini': {
+          'has_key': true,
+          'active': true,
+          'model': 'gemini-3.6-flash',
+          'spent_all_time_usd': 12.4,
+          'remaining_inr': 3308.8,
+        },
+      },
+      'note': 'Estimated from the app\'s own per-call usage.',
+    }),
+  ),
   'BillingInvoiceRow': () => Padding(
     padding: const EdgeInsets.all(16),
     child: BillingInvoiceRow(

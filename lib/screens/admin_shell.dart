@@ -7,6 +7,7 @@ import '../services/session.dart';
 import '../widgets/drawer_swipe.dart';
 import '../widgets/fade_indexed_stack.dart';
 import '../theme/brand.dart';
+import 'admin_ai_insights_screen.dart';
 import 'admin_companies_screen.dart';
 import 'admin_company_filters.dart';
 import 'admin_dashboard_screen.dart';
@@ -37,7 +38,7 @@ class _AdminShellState extends State<AdminShell> {
   static const _companies = 1;
   static const _plans = 2;
   static const _payments = 5;
-  static const _profile = 8;
+  static const _profile = 9;
 
   final _dashboardKey = GlobalKey<AdminDashboardScreenState>();
 
@@ -67,6 +68,7 @@ class _AdminShellState extends State<AdminShell> {
     ('Payments', 'Every plan invoice', Icons.payments_rounded),
     ('Support', 'Tickets from all companies', Icons.support_agent_rounded),
     ('Settings', 'Invoice details and AI provider', Icons.settings_rounded),
+    ('AI insights', 'What the AI providers have cost', Icons.insights_rounded),
     ('My profile', 'Your details and password', Icons.person_rounded),
   ];
 
@@ -158,6 +160,8 @@ class _AdminShellState extends State<AdminShell> {
         return const AdminSupportScreen();
       case 7:
         return const AdminSettingsScreen();
+      case 8:
+        return const AdminAiInsightsScreen();
       default:
         return ProfileScreen(
           onSignedOut: widget.onSignedOut,

@@ -1,4 +1,5 @@
 import '../models/account_models.dart';
+import '../models/admin_ai_models.dart';
 import '../models/admin_models.dart';
 import '../models/admin_pricing_models.dart';
 import '../models/gbp_models.dart';
@@ -67,6 +68,21 @@ class AdminService {
       body: {'password': password},
     );
     return asStr(res['message']);
+  }
+
+  /// What the AI providers have cost, for [range] (7d, 30d, mtd or all). An
+  /// estimate from Eydia's own per-call ledger.
+  static Future<AdminAiInsights> aiInsights({String range = '30d'}) async =>
+      AdminAiInsights.fromJson(
+        await _api.get('/admin/ai-insights?range=$range'),
+      );
+
+  /// Frees all of a company's location slots and disconnects their locations
+  /// (nothing is deleted). Returns what the server says it did.
+  static Future<String> resetLocations(String id) async {
+    final res = await _api.post('/admin/companies/$id/reset-locations');
+    final text = asStr(res['message']);
+    return text.isEmpty ? 'Locations reset.' : text;
   }
 
   static Future<void> deleteCompany(String id) async {
