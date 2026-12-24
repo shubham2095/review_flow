@@ -14,6 +14,7 @@ import 'package:review_flow/screens/admin_payments_screen.dart';
 import 'package:review_flow/screens/admin_plans_screen.dart';
 import 'package:review_flow/screens/admin_support_screen.dart';
 import 'package:review_flow/models/account_models.dart';
+import 'package:review_flow/screens/message_info_sheet.dart';
 import 'package:review_flow/models/admin_ai_models.dart';
 import 'package:review_flow/screens/admin_ai_insights_screen.dart';
 import 'package:review_flow/screens/billing_screen.dart';
@@ -294,6 +295,19 @@ final Map<String, Widget Function()> _cases = {
   'AssignAgentSheet': () =>
       const AssignAgentSheet(conversationId: 'c1', currentAgent: 'Asha Rao'),
   'SendLocationSheet': () => const SendLocationSheet(),
+  'MessageInfoSheet (failed)': () => MessageInfoSheet(
+    message: WaMessage.fromJson({
+      'id': 'm1',
+      'direction': 'outbound',
+      'type': 'text',
+      'status': 'failed',
+      'body': 'A long message to a customer about their order and delivery',
+      'sent_at': '2026-12-24T10:00:00',
+      'error_code': '131047',
+      'error_message':
+          'Message failed to send because more than 24 hours have passed',
+    }),
+  ),
   'AdminAiInsightsScreen': () => AdminAiInsightsScreen(
     load: (range) async => AdminAiInsights.fromJson({
       'range': range,

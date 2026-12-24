@@ -7,10 +7,14 @@ class Pressable extends StatefulWidget {
     required this.child,
     required this.onTap,
     this.scale = 0.97,
+    this.onLongPress,
   });
 
   final Widget child;
   final VoidCallback? onTap;
+
+  /// Held down: a menu of more actions on this item.
+  final VoidCallback? onLongPress;
   final double scale;
 
   @override
@@ -39,6 +43,7 @@ class _PressableState extends State<Pressable> {
         onTapUp: (_) => _set(false),
         onTapCancel: () => _set(false),
         onTap: widget.onTap,
+        onLongPress: widget.onLongPress,
         child: AnimatedScale(
           scale: _down && !still ? widget.scale : 1,
           duration: const Duration(milliseconds: 110),

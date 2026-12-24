@@ -243,6 +243,11 @@ class WaMessage {
     this.senderName = '',
     this.createdAt,
     this.location,
+    this.sentAt,
+    this.deliveredAt,
+    this.readAt,
+    this.failedAt,
+    this.errorCode = '',
   });
 
   factory WaMessage.fromJson(Map<String, dynamic> j) => WaMessage(
@@ -256,10 +261,25 @@ class WaMessage {
     senderName: asStr(asMap(j['sender'])['name']),
     createdAt: asDate(j['created_at']),
     location: WaLocation.tryParse(j['location']),
+    sentAt: asDate(j['sent_at']),
+    deliveredAt: asDate(j['delivered_at']),
+    readAt: asDate(j['read_at']),
+    failedAt: asDate(j['failed_at']),
+    errorCode: asStr(j['error_code']),
   );
 
   /// A shared place, for a message of type "location".
   final WaLocation? location;
+
+  /// When Meta took it, delivered it and the customer read it (the "Message
+  /// info" card). Null until it happens.
+  final DateTime? sentAt;
+  final DateTime? deliveredAt;
+  final DateTime? readAt;
+  final DateTime? failedAt;
+
+  /// Meta's error number when it could not be delivered, else empty.
+  final String errorCode;
 
   final String id;
   final bool outbound;

@@ -27,6 +27,7 @@ import '../widgets/offline_banner.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/state_view.dart';
 import '../widgets/wa_ui.dart';
+import 'message_info_sheet.dart';
 import 'send_location_sheet.dart';
 import 'whatsapp_contact_info_sheet.dart';
 import 'whatsapp_template_picker.dart';
@@ -716,6 +717,11 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
                 onTap: () => Navigator.pop(ctx, 'copy'),
               ),
             ListTile(
+              leading: const Icon(Icons.info_outline_rounded),
+              title: const Text('Message info'),
+              onTap: () => Navigator.pop(ctx, 'info'),
+            ),
+            ListTile(
               leading: const Icon(Icons.delete_outline_rounded, color: bad),
               title: const Text('Delete from Eydia'),
               subtitle: const Text('The customer still keeps their copy'),
@@ -729,6 +735,16 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
     if (choice == 'copy') {
       await Clipboard.setData(ClipboardData(text: m.body.trim()));
       _snack('Copied.');
+    } else if (choice == 'info') {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.white,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        builder: (_) => MessageInfoSheet(message: m),
+      );
     } else if (choice == 'delete') {
       await _delete(m);
     }

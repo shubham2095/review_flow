@@ -1,13 +1,21 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
+import '../models/agents_models.dart';
 import '../models/whatsapp_models.dart';
 import '../services/access_problem.dart';
+import '../services/agents_service.dart';
 import '../services/api_service.dart';
+import '../services/inbox_tools.dart';
+import '../services/nav_access.dart';
+import '../services/session.dart';
 import '../services/whatsapp_service.dart';
 import '../theme/brand.dart';
 import '../widgets/date_format.dart';
@@ -40,9 +48,10 @@ String shortWhen(DateTime? d) {
       : fmtDate(d);
 }
 
-/// Which chats the Inbox shows. [open] is asked from the server; [unread] and
-/// [hot] narrow down the chats already loaded (the server has no such filter).
-enum InboxFilter { all, unread, hot, open }
+/// Which chats the Inbox shows. [open] is asked from the server; [unread],
+/// [hot] and [pinned] narrow down the chats already loaded (the server has no
+/// such filter). Pinned chats live on this phone only.
+enum InboxFilter { all, unread, hot, open, pinned }
 
 /// The icon and word for a preview that is just a media marker such as
 /// "[Image]" or "[Document]". Null for ordinary text.
@@ -82,7 +91,18 @@ class WhatsAppInboxScreen extends StatefulWidget {
     this.onUnreadMayHaveChanged,
     this.initialFilter = InboxFilter.all,
     this.filterRequest,
+    this.fetchPage,
+    this.loadAgents,
   });
+
+  /// The server calls; replaceable in tests.
+  final Future<WaConversationPage> Function({
+    String search,
+    String? status,
+    int page,
+  })?
+  fetchPage;
+  final Future<List<WaAssignable>> Function()? loadAgents;
 
   /// Inside the WhatsApp tabs: no AppBar of its own (the shell has the top
   /// bar) and no second offline banner.
@@ -127,6 +147,21 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
   Object? _error;
   int _generation = 0;
 
+  /// Chats kept at the top by this person (saved on this phone).
+  Set<String> _pinned = {};
+
+  /// Only the chats of this agent: null is everyone, [kUnassignedAgent] is the
+  /// chats nobody has taken.
+  String? _agent;
+  List<WaAssignable> _agents = [];
+  bool _exporting = false;
+
+  String get _userId => Session.current?.id ?? '';
+
+  /// Filtering by agent is for people who can see agents (the owner, admins).
+  bool get _canFilterByAgent =>
+      navAllowed(Session.current, const NavRule(perm: 'agents.view'));
+
   bool get _serverFilter => _filter == InboxFilter.open;
 
   @override
@@ -151,6 +186,7 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
       widget.filterRequest!.value = null;
     }
     widget.filterRequest?.addListener(_onFilterRequest);
+    _loadPins();
     _load();
     _poll = Timer.periodic(
       const Duration(seconds: 12),
@@ -182,6 +218,157 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
     if (_foreground) _silentRefresh();
+  }
+
+  Future<void> _loadPins() async {
+    final ids = await WaPins.load(_userId);
+    if (mounted && ids.isNotEmpty) setState(() => _pinned = ids);
+  }
+
+  /// Pins or unpins a chat. A pinned chat stays at the top of every list.
+  Future<void> _togglePin(WaConversation c) async {
+    final next = {..._pinned};
+    final pinning = !next.remove(c.id);
+    if (pinning) next.add(c.id);
+    HapticFeedback.selectionClick();
+    setState(() => _pinned = next);
+    await WaPins.save(_userId, next);
+    if (mounted) {
+      showToast(context, pinning ? 'Chat pinned.' : 'Chat unpinned.');
+    }
+  }
+
+  /// Held down on a chat: pin it, or mark it read.
+  Future<void> _chatMenu(WaConversation c) async {
+    final pinned = _pinned.contains(c.id);
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(
+                pinned ? Icons.push_pin_outlined : Icons.push_pin_rounded,
+              ),
+              title: Text(pinned ? 'Unpin chat' : 'Pin chat to the top'),
+              onTap: () => Navigator.pop(ctx, 'pin'),
+            ),
+            if (c.unread > 0)
+              ListTile(
+                leading: const Icon(Icons.done_all_rounded),
+                title: const Text('Mark as read'),
+                onTap: () => Navigator.pop(ctx, 'read'),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (choice == 'pin') await _togglePin(c);
+    if (choice == 'read') await _markRead(c);
+  }
+
+  /// The agents to choose from (loaded the first time the list is opened).
+  Future<void> _pickAgent() async {
+    if (_agents.isEmpty) {
+      try {
+        final list = await (widget.loadAgents ?? AgentsService.assignable)();
+        if (mounted) setState(() => _agents = list);
+      } catch (e) {
+        if (mounted) showToast(context, errorLine(e));
+        return;
+      }
+    }
+    if (!mounted) return;
+    final picked = await showModalBottomSheet<({String? agent})>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.7,
+          ),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Text(
+                  'Show chats of',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: ink,
+                  ),
+                ),
+              ),
+              _AgentChoice(
+                label: 'All agents',
+                selected: _agent == null,
+                onTap: () => Navigator.pop(ctx, (agent: null)),
+              ),
+              _AgentChoice(
+                label: 'Unassigned',
+                selected: _agent == kUnassignedAgent,
+                onTap: () => Navigator.pop(ctx, (agent: kUnassignedAgent)),
+              ),
+              for (final a in _agents)
+                _AgentChoice(
+                  label: a.isMe ? '${a.name} (you)' : a.name,
+                  selected: _agent == a.name,
+                  onTap: () => Navigator.pop(ctx, (agent: a.name)),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _agent = picked.agent);
+    _toTop();
+  }
+
+  /// Saves the chats of the current view as a CSV and opens the share sheet
+  /// (so it can go to Drive, WhatsApp, e-mail or "Save to Files"). Loads every
+  /// page first, so the report is not just the first screenful.
+  Future<void> _exportReport(BuildContext buttonContext) async {
+    if (_exporting) return;
+    final box = buttonContext.findRenderObject() as RenderBox?;
+    final origin = box == null
+        ? null
+        : box.localToGlobal(Offset.zero) & box.size;
+    setState(() => _exporting = true);
+    try {
+      var guard = 0;
+      while (_hasMore && guard++ < 60) {
+        await _loadMore();
+      }
+      final chats = _visible;
+      if (chats.isEmpty) {
+        if (mounted) {
+          showToast(context, 'There are no chats to put in a report.');
+        }
+        return;
+      }
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/${chatReportFileName(DateTime.now())}');
+      await file.writeAsString(chatReportCsv(chats));
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path, mimeType: 'text/csv')],
+          subject: 'Chat report',
+          sharePositionOrigin: origin,
+        ),
+      );
+    } catch (e) {
+      if (mounted) showToast(context, errorLine(e));
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
   }
 
   void _onFilterRequest() {
@@ -225,11 +412,12 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
     );
   }
 
-  Future<WaConversationPage> _fetch(int page) => WhatsAppService.conversations(
-    search: _search.text.trim(),
-    status: _serverFilter ? 'open' : null,
-    page: page,
-  );
+  Future<WaConversationPage> _fetch(int page) =>
+      (widget.fetchPage ?? WhatsAppService.conversations)(
+        search: _search.text.trim(),
+        status: _serverFilter ? 'open' : null,
+        page: page,
+      );
 
   Future<void> _load() async {
     final gen = ++_generation;
@@ -346,15 +534,19 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
 
   /// What is shown for the current filter.
   List<WaConversation> get _visible {
+    final List<WaConversation> byStatus;
     switch (_filter) {
       case InboxFilter.unread:
-        return _items.where((c) => c.unread > 0).toList();
+        byStatus = _items.where((c) => c.unread > 0).toList();
       case InboxFilter.hot:
-        return _items.where((c) => c.contact.isHot).toList();
+        byStatus = _items.where((c) => c.contact.isHot).toList();
+      case InboxFilter.pinned:
+        byStatus = _items.where((c) => _pinned.contains(c.id)).toList();
       case InboxFilter.all:
       case InboxFilter.open:
-        return _items;
+        byStatus = _items;
     }
+    return pinnedFirst(filterByAgent(byStatus, _agent), _pinned);
   }
 
   Widget _empty(bool searching) {
@@ -365,8 +557,18 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
       icon = Icons.search_off_rounded;
       title = 'No chats found';
       text = 'Try a different name or number.';
+    } else if (_agent != null) {
+      icon = Icons.support_agent_rounded;
+      title = _agent == kUnassignedAgent
+          ? 'No unassigned chats'
+          : 'No chats for this agent';
+      text = 'Choose "All agents" to see every chat again.';
     } else {
       switch (_filter) {
+        case InboxFilter.pinned:
+          icon = Icons.push_pin_outlined;
+          title = 'No pinned chats yet';
+          text = 'Hold down a chat and choose "Pin chat" to keep it on top.';
         case InboxFilter.unread:
           icon = Icons.done_all_rounded;
           title = 'You are all caught up';
@@ -416,7 +618,10 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
     final visible = _visible;
     final searching = _search.text.trim().isNotEmpty;
     final narrowing =
-        _filter == InboxFilter.unread || _filter == InboxFilter.hot;
+        _filter == InboxFilter.unread ||
+        _filter == InboxFilter.hot ||
+        _filter == InboxFilter.pinned ||
+        _agent != null;
 
     // Unread and Hot only look at chats already loaded: keep loading older
     // pages until a screenful matches (or there are no more).
@@ -496,8 +701,11 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
                     ),
                     child: _ChatTile(
                       conversation: c,
+                      pinned: _pinned.contains(c.id),
                       onTap: () => _open(c),
                       onMarkRead: () => _markRead(c),
+                      onPin: () => _togglePin(c),
+                      onLongPress: () => _chatMenu(c),
                     ),
                   ),
                 );
@@ -513,6 +721,7 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
       InboxFilter.unread: 'Unread',
       InboxFilter.hot: 'Hot',
       InboxFilter.open: 'Open',
+      InboxFilter.pinned: 'Pinned',
     };
     return Scaffold(
       backgroundColor: surface,
@@ -535,32 +744,51 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
           children: [
             if (!widget.embedded) const OfflineBanner(),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: TextField(
-                controller: _search,
-                onChanged: _onSearchChanged,
-                textInputAction: TextInputAction.search,
-                decoration: InputDecoration(
-                  hintText: 'Search name or number',
-                  prefixIcon: const Icon(Icons.search_rounded),
-                  suffixIcon: _search.text.isEmpty
-                      ? null
-                      : IconButton(
-                          tooltip: 'Clear search',
-                          icon: const Icon(Icons.close_rounded),
-                          onPressed: () {
-                            _search.clear();
-                            _restart();
-                          },
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _search,
+                      onChanged: _onSearchChanged,
+                      textInputAction: TextInputAction.search,
+                      decoration: InputDecoration(
+                        hintText: 'Search name or number',
+                        prefixIcon: const Icon(Icons.search_rounded),
+                        suffixIcon: _search.text.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: 'Clear search',
+                                icon: const Icon(Icons.close_rounded),
+                                onPressed: () {
+                                  _search.clear();
+                                  _restart();
+                                },
+                              ),
+                        filled: true,
+                        fillColor: Colors.white,
+                        contentPadding: const EdgeInsets.symmetric(vertical: 0),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(16),
+                          borderSide: BorderSide.none,
                         ),
-                  filled: true,
-                  fillColor: Colors.white,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 0),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    borderSide: BorderSide.none,
+                      ),
+                    ),
                   ),
-                ),
+                  Builder(
+                    builder: (ctx) => IconButton(
+                      tooltip: 'Download chat report',
+                      onPressed: _exporting ? null : () => _exportReport(ctx),
+                      icon: _exporting
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.file_download_outlined),
+                    ),
+                  ),
+                ],
               ),
             ),
             SizedBox(
@@ -579,6 +807,27 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
                         label: Text(labels[f]!),
                         selected: _filter == f,
                         onSelected: (_) => _setFilter(f),
+                      ),
+                    ),
+                  if (_canFilterByAgent)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ActionChip(
+                        avatar: const Icon(
+                          Icons.support_agent_rounded,
+                          size: 18,
+                        ),
+                        label: Text(
+                          _agent == null
+                              ? 'All agents'
+                              : (_agent == kUnassignedAgent
+                                    ? 'Unassigned'
+                                    : _agent!),
+                        ),
+                        backgroundColor: _agent == null
+                            ? null
+                            : brand.withValues(alpha: 0.12),
+                        onPressed: _pickAgent,
                       ),
                     ),
                 ],
@@ -658,16 +907,53 @@ class _NewPill extends StatelessWidget {
   }
 }
 
+/// One row of the "Show chats of" list.
+class _AgentChoice extends StatelessWidget {
+  const _AgentChoice({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      onTap: onTap,
+      selected: selected,
+      selectedColor: brand,
+      title: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700),
+      ),
+      trailing: selected
+          ? const Icon(Icons.check_circle_rounded, color: brand)
+          : null,
+    );
+  }
+}
+
 class _ChatTile extends StatelessWidget {
   const _ChatTile({
     required this.conversation,
+    required this.pinned,
     required this.onTap,
     required this.onMarkRead,
+    required this.onPin,
+    required this.onLongPress,
   });
 
   final WaConversation conversation;
+  final bool pinned;
   final VoidCallback onTap;
   final VoidCallback onMarkRead;
+  final VoidCallback onPin;
+  final VoidCallback onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -677,6 +963,7 @@ class _ChatTile extends StatelessWidget {
     final previewText = c.preview.isEmpty ? 'No messages yet' : c.preview;
 
     final spoken = StringBuffer(c.contact.title);
+    if (pinned) spoken.write(', pinned');
     if (unread) spoken.write(', ${c.unread} unread');
     if (c.contact.isHot) spoken.write(', hot lead');
     spoken.write(': ${media?.label ?? previewText}');
@@ -684,11 +971,14 @@ class _ChatTile extends StatelessWidget {
 
     return Pressable(
       onTap: onTap,
+      onLongPress: onLongPress,
       child: Semantics(
         label: spoken.toString(),
         customSemanticsActions: {
           if (unread)
             const CustomSemanticsAction(label: 'Mark as read'): onMarkRead,
+          CustomSemanticsAction(label: pinned ? 'Unpin chat' : 'Pin chat'):
+              onPin,
         },
         excludeSemantics: true,
         child: Container(
@@ -724,6 +1014,14 @@ class _ChatTile extends StatelessWidget {
                   children: [
                     Row(
                       children: [
+                        if (pinned) ...[
+                          const Icon(
+                            Icons.push_pin_rounded,
+                            size: 14,
+                            color: muted,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
                         Expanded(
                           child: Text(
                             c.contact.title,
