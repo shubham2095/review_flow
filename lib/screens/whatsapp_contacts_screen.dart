@@ -589,13 +589,18 @@ class _ContactTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = contact;
     final flags = <Widget>[
-      if (c.isHot) _Flag('Hot', bad, Icons.local_fire_department_rounded),
+      if (c.isHot) _Flag(c.hotLabel, bad, Icons.local_fire_department_rounded),
       if (c.isBlocked) const _Flag('Blocked', muted, Icons.block_rounded),
       if (c.optedOut) const _Flag('Opted out', warn, Icons.unsubscribe_rounded),
     ];
     final spoken = StringBuffer(c.title);
     if (c.name.trim().isNotEmpty) spoken.write(', ${c.phone}');
-    if (c.isHot) spoken.write(', hot lead');
+    if (c.isHot) {
+      spoken.write(', hot lead, ${hotPriorityLabel(c.hotScore)} priority');
+      if (c.hotReason.trim().isNotEmpty) {
+        spoken.write(', ${c.hotReason.trim()}');
+      }
+    }
     if (c.isBlocked) spoken.write(', blocked');
     if (c.optedOut) spoken.write(', opted out');
     if (c.tags.isNotEmpty) spoken.write(', tags ${c.tags.join(', ')}');
@@ -644,6 +649,20 @@ class _ContactTile extends StatelessWidget {
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 12,
                           color: muted,
+                        ),
+                      ),
+                    if (c.isHot && c.hotReason.trim().isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          c.hotReason.trim(),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 12,
+                            height: 1.3,
+                            color: ink,
+                          ),
                         ),
                       ),
                     if (c.tags.isNotEmpty || flags.isNotEmpty) ...[

@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../models/whatsapp_models.dart';
 import '../services/access_problem.dart';
 import '../services/api_service.dart';
+import '../services/flow_steps.dart';
 import '../services/whatsapp_service.dart';
 import '../theme/brand.dart';
 import '../widgets/date_format.dart';
@@ -15,7 +16,16 @@ import '../widgets/wa_ui.dart';
 /// One automation: what starts it, whether it is on, and its run history.
 /// The flow itself is edited on the web; here it can be switched on or off.
 class WhatsAppWorkflowScreen extends StatefulWidget {
-  const WhatsAppWorkflowScreen({super.key, required this.workflowId});
+  const WhatsAppWorkflowScreen({
+    super.key,
+    required this.workflowId,
+    this.loadFlow,
+    this.loadRuns,
+  });
+
+  /// Replace the server calls (tests).
+  final Future<WaWorkflow> Function(String id)? loadFlow;
+  final Future<WaExecutionPage> Function(String id)? loadRuns;
 
   final String workflowId;
 
@@ -51,8 +61,12 @@ class _WhatsAppWorkflowScreenState extends State<WhatsAppWorkflowScreen> {
 
   Future<void> _load() async {
     try {
-      final flow = await WhatsAppService.workflow(widget.workflowId);
-      final runs = await WhatsAppService.executions(widget.workflowId);
+      final flow = await (widget.loadFlow ?? WhatsAppService.workflow)(
+        widget.workflowId,
+      );
+      final runs = await (widget.loadRuns ?? WhatsAppService.executions)(
+        widget.workflowId,
+      );
       if (!mounted) return;
       setState(() {
         _flow = flow;
@@ -298,6 +312,7 @@ class _WhatsAppWorkflowScreenState extends State<WhatsAppWorkflowScreen> {
             ].join(' · '),
             style: GoogleFonts.plusJakartaSans(fontSize: 12, color: muted),
           ),
+          ..._stepsBlock(w),
           const SizedBox(height: 12),
           Container(
             padding: const EdgeInsets.all(10),
@@ -328,6 +343,92 @@ class _WhatsAppWorkflowScreenState extends State<WhatsAppWorkflowScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// What the automation does, step by step, read only.
+  List<Widget> _stepsBlock(WaWorkflow w) {
+    final rows = flowRows(w.steps, w.edges);
+    if (rows.isEmpty) return const [];
+    return [
+      const SizedBox(height: 14),
+      Text(
+        'Then it does',
+        style: GoogleFonts.plusJakartaSans(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+          color: muted,
+        ),
+      ),
+      const SizedBox(height: 6),
+      for (var i = 0; i < rows.length; i++) _stepRow(i + 1, rows[i]),
+    ];
+  }
+
+  Widget _stepRow(int n, FlowRow r) {
+    final title = flowStepTitle(r.step);
+    final detail = flowStepDetail(r.step);
+    return Semantics(
+      container: true,
+      excludeSemantics: true,
+      label:
+          'Step $n${r.branch.isEmpty ? '' : ', if ${r.branch.toLowerCase()}'}: '
+          '$title${detail.isEmpty ? '' : ', $detail'}',
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(r.depth * 18.0, 0, 0, 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 22,
+              height: 22,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: brand.withValues(alpha: 0.12),
+                shape: BoxShape.circle,
+              ),
+              child: Text(
+                '$n',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: brand,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    [
+                      if (r.branch.isNotEmpty) 'If ${r.branch.toLowerCase()}:',
+                      title,
+                    ].join(' '),
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: ink,
+                    ),
+                  ),
+                  if (detail.isNotEmpty)
+                    Text(
+                      detail,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 12,
+                        height: 1.3,
+                        color: muted,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

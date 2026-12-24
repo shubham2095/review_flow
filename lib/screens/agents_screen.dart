@@ -257,7 +257,18 @@ class _AgentRow extends StatelessWidget {
 
 /// One agent: their numbers and their latest chats. Tap a chat to open it.
 class AgentDetailScreen extends StatefulWidget {
-  const AgentDetailScreen({super.key, required this.agent});
+  const AgentDetailScreen({
+    super.key,
+    required this.agent,
+    this.loadDetail,
+    this.loadStats,
+    this.unassign,
+  });
+
+  /// Replace the server calls (tests).
+  final Future<WaAgentDetail> Function(String agentId)? loadDetail;
+  final Future<Map<String, WaAgentStat>> Function()? loadStats;
+  final Future<String> Function(String conversationId)? unassign;
 
   /// What the roster already knows, shown while the chats load.
   final WaAgent agent;
@@ -281,11 +292,15 @@ class _AgentDetailScreenState extends State<AgentDetailScreen> {
 
   Future<void> _load() async {
     try {
-      final detail = await AgentsService.detail(widget.agent.id);
+      final detail = await (widget.loadDetail ?? AgentsService.detail)(
+        widget.agent.id,
+      );
       // The breakdown is a bonus: a failure here must not hide the chats.
       WaAgentStat? stat;
       try {
-        stat = (await AgentsService.stats())[widget.agent.id];
+        stat =
+            (await (widget.loadStats ??
+                AgentsService.stats)())[widget.agent.id];
       } catch (_) {
         stat = null;
       }
@@ -324,6 +339,48 @@ class _AgentDetailScreenState extends State<AgentDetailScreen> {
       if (mounted) showToast(context, errorLine(e));
     } finally {
       if (mounted) setState(() => _opening = false);
+    }
+  }
+
+  /// Takes the chat off this agent, after asking. The chat stays in the inbox,
+  /// just without an owner.
+  Future<void> _unassign(WaAgentChat c) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Unassign ${c.title}?'),
+        content: Text(
+          'The chat stays in the inbox, but ${widget.agent.name} no longer '
+          'owns it.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Unassign'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      final message = await (widget.unassign ?? AgentsService.unassign)(c.id);
+      if (!mounted) return;
+      final d = _detail;
+      if (d != null) {
+        setState(
+          () => _detail = WaAgentDetail(
+            agent: d.agent,
+            chats: d.chats.where((x) => x.id != c.id).toList(),
+          ),
+        );
+      }
+      showToast(context, message);
+    } catch (e) {
+      if (mounted) showToast(context, errorLine(e));
     }
   }
 
@@ -439,6 +496,11 @@ class _AgentDetailScreenState extends State<AgentDetailScreen> {
                   ),
                   const SizedBox(width: 8),
                   StatusBadge(label, color),
+                  IconButton(
+                    tooltip: 'Unassign ${c.title}',
+                    icon: const Icon(Icons.person_remove_alt_1_outlined),
+                    onPressed: () => _unassign(c),
+                  ),
                 ],
               ),
             ),

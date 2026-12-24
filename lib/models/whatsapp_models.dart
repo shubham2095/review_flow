@@ -570,6 +570,9 @@ class WaContactRecord {
 
   String get title => name.trim().isNotEmpty ? name.trim() : phone;
 
+  /// "Hot · High": the flag shown on a hot lead.
+  String get hotLabel => 'Hot · ${hotPriorityLabel(hotScore)}';
+
   List<String> get tags => tagList
       .split(RegExp(r'[,;|]'))
       .map((t) => t.trim())
@@ -600,6 +603,7 @@ class WaBlacklistEntry {
     required this.phone,
     required this.name,
     required this.reason,
+    this.source = '',
     this.createdAt,
   });
 
@@ -608,6 +612,7 @@ class WaBlacklistEntry {
     phone: asStr(j['phone']),
     name: asStr(j['name']),
     reason: asStr(j['reason']),
+    source: asStr(j['source']),
     createdAt: asDate(j['created_at']),
   );
 
@@ -615,7 +620,19 @@ class WaBlacklistEntry {
   final String phone;
   final String name;
   final String reason;
+
+  /// How the number got here: manual, or opt_out when the customer asked to
+  /// stop receiving messages.
+  final String source;
   final DateTime? createdAt;
+
+  /// "Opted out", "Manual", or empty when the server did not say.
+  String get sourceLabel {
+    if (source.isEmpty) return '';
+    if (source == 'opt_out') return 'Opted out';
+    final s = source.replaceAll('_', ' ');
+    return s[0].toUpperCase() + s.substring(1);
+  }
 }
 
 /// A campaign (GET /campaigns): a template sent to an audience of contacts.
@@ -989,6 +1006,8 @@ class WaWorkflow {
     required this.executionsCount,
     this.activatedAt,
     this.createdAt,
+    this.steps = const [],
+    this.edges = const [],
   });
 
   factory WaWorkflow.fromJson(Map<String, dynamic> j) {
@@ -1005,8 +1024,14 @@ class WaWorkflow {
       executionsCount: asInt(j['executions_count']),
       activatedAt: asDate(j['activated_at']),
       createdAt: asDate(j['created_at']),
+      steps: nodes.map(WaFlowStep.fromJson).toList(),
+      edges: asMaps(j['edges']).map(WaFlowEdge.fromJson).toList(),
     );
   }
+
+  /// The nodes and the links between them. Only the detail call sends them.
+  final List<WaFlowStep> steps;
+  final List<WaFlowEdge> edges;
 
   final String id;
   final String name;
@@ -1371,5 +1396,68 @@ String waQualityLabel(String rating) {
       return '—';
     default:
       return 'Not rated yet';
+  }
+}
+
+/// How urgent a hot lead is, as the web words it: 80 and over is High, 50 and
+/// over Medium, below that Low. No score counts as 50, like the web.
+String hotPriorityLabel(int? score) {
+  final n = score ?? 50;
+  if (n >= 80) return 'High';
+  if (n >= 50) return 'Medium';
+  return 'Low';
+}
+
+/// One node of an automation (trigger, action, condition or wait).
+class WaFlowStep {
+  const WaFlowStep({
+    required this.key,
+    required this.family,
+    required this.type,
+    this.config = const {},
+    this.isEntry = false,
+  });
+
+  factory WaFlowStep.fromJson(Map<String, dynamic> j) => WaFlowStep(
+    key: asStr(j['node_key']),
+    family: asStr(j['family']),
+    type: asStr(j['type']),
+    config: asMap(j['config']),
+    isEntry: j['is_entry'] == true || j['is_entry'] == 1,
+  );
+
+  final String key;
+  final String family;
+  final String type;
+  final Map<String, dynamic> config;
+  final bool isEntry;
+}
+
+/// A link between two nodes. A condition's links carry a yes or no branch.
+class WaFlowEdge {
+  const WaFlowEdge({required this.from, required this.to, this.branch = ''});
+
+  factory WaFlowEdge.fromJson(Map<String, dynamic> j) => WaFlowEdge(
+    from: asStr(j['source_node_key']),
+    to: asStr(j['target_node_key']),
+    branch: asStr(j['branch']),
+  );
+
+  final String from;
+  final String to;
+  final String branch;
+
+  /// "Yes", "No", or empty for an ordinary link.
+  String get branchLabel {
+    switch (branch.toLowerCase()) {
+      case '' || 'default':
+        return '';
+      case 'yes' || 'true':
+        return 'Yes';
+      case 'no' || 'false':
+        return 'No';
+      default:
+        return branch[0].toUpperCase() + branch.substring(1);
+    }
   }
 }

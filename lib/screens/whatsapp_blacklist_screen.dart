@@ -16,7 +16,18 @@ import '../widgets/wa_ui.dart';
 
 /// Numbers that are never messaged: every send, campaigns included, skips them.
 class WhatsAppBlacklistScreen extends StatefulWidget {
-  const WhatsAppBlacklistScreen({super.key});
+  const WhatsAppBlacklistScreen({
+    super.key,
+    this.fetchEntries,
+    this.addEntry,
+    this.removeEntry,
+  });
+
+  /// Replace the server calls (tests).
+  final Future<List<WaBlacklistEntry>> Function(String search)? fetchEntries;
+  final Future<void> Function(String phone, String name, String reason)?
+  addEntry;
+  final Future<void> Function(String id)? removeEntry;
 
   @override
   State<WhatsAppBlacklistScreen> createState() =>
@@ -52,7 +63,10 @@ class _WhatsAppBlacklistScreenState extends State<WhatsAppBlacklistScreen> {
   Future<void> _load() async {
     final gen = ++_generation;
     try {
-      final list = await WhatsAppService.blacklist(search: _search.text.trim());
+      final search = _search.text.trim();
+      final list =
+          await (widget.fetchEntries ??
+              (q) => WhatsAppService.blacklist(search: q))(search);
       if (!mounted || gen != _generation) return;
       setState(() {
         _items = list;
@@ -75,6 +89,7 @@ class _WhatsAppBlacklistScreenState extends State<WhatsAppBlacklistScreen> {
 
   Future<void> _add() async {
     final phone = TextEditingController();
+    final name = TextEditingController();
     final reason = TextEditingController();
     String? problem;
     final ok = await showDialog<bool>(
@@ -93,6 +108,12 @@ class _WhatsAppBlacklistScreenState extends State<WhatsAppBlacklistScreen> {
                   labelText: 'Phone number',
                   errorText: problem,
                 ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: name,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(labelText: 'Name (optional)'),
               ),
               const SizedBox(height: 8),
               TextField(
@@ -126,10 +147,12 @@ class _WhatsAppBlacklistScreenState extends State<WhatsAppBlacklistScreen> {
     );
     if (ok != true || !mounted) return;
     try {
-      await WhatsAppService.addToBlacklist(
-        phone.text.trim(),
-        reason: reason.text.trim(),
-      );
+      final add =
+          widget.addEntry ??
+          (p, n, r) async {
+            await WhatsAppService.addToBlacklist(p, name: n, reason: r);
+          };
+      await add(phone.text.trim(), name.text.trim(), reason.text.trim());
       _snack('Number blocked.');
       _load();
     } catch (e) {
@@ -157,7 +180,7 @@ class _WhatsAppBlacklistScreenState extends State<WhatsAppBlacklistScreen> {
     );
     if (ok != true || !mounted) return;
     try {
-      await WhatsAppService.removeFromBlacklist(e.id);
+      await (widget.removeEntry ?? WhatsAppService.removeFromBlacklist)(e.id);
       setState(() => _items = _items.where((x) => x.id != e.id).toList());
       _snack('Number unblocked.');
     } catch (err) {
@@ -222,7 +245,8 @@ class _WhatsAppBlacklistScreenState extends State<WhatsAppBlacklistScreen> {
                   container: true,
                   label:
                       'Blocked: ${e.name.isEmpty ? e.phone : '${e.name}, ${e.phone}'}'
-                      '${e.reason.isEmpty ? '' : ', ${e.reason}'}',
+                      '${e.reason.isEmpty ? '' : ', ${e.reason}'}'
+                      '${e.sourceLabel.isEmpty ? '' : ', ${e.sourceLabel}'}',
                   child: Container(
                     margin: const EdgeInsets.only(bottom: 10),
                     padding: const EdgeInsets.fromLTRB(16, 12, 6, 12),
@@ -249,6 +273,7 @@ class _WhatsAppBlacklistScreenState extends State<WhatsAppBlacklistScreen> {
                               Text(
                                 [
                                   if (e.reason.isNotEmpty) e.reason,
+                                  if (e.sourceLabel.isNotEmpty) e.sourceLabel,
                                   if (e.createdAt != null)
                                     fmtDate(e.createdAt!),
                                 ].join(' · '),
