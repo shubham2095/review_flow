@@ -8,10 +8,40 @@ import '../services/api_service.dart';
 import '../theme/brand.dart';
 import '../widgets/admin_ui.dart';
 import '../widgets/skeleton.dart';
+import 'admin_site_tab.dart';
 
-/// Platform settings: seller details printed on invoices, and the AI provider.
+/// What the settings screen asks the server to do. Tests give their own.
+class SettingsActions {
+  const SettingsActions({
+    this.invoiceLoad = AdminService.invoiceSettings,
+    this.invoiceSave = AdminService.saveInvoiceSettings,
+    this.aiLoad = AdminService.aiSettings,
+    this.aiSave = AdminService.saveAiSettings,
+    this.aiTest = AdminService.testAiProvider,
+    this.aiTestImage = AdminService.testAiImage,
+  });
+
+  final Future<InvoiceSettings> Function() invoiceLoad;
+  final Future<InvoiceSettings> Function(Map<String, dynamic>) invoiceSave;
+  final Future<AiSettingsData> Function() aiLoad;
+  final Future<AiSettingsData> Function(Map<String, dynamic>) aiSave;
+  final Future<AiTestResult> Function(String provider) aiTest;
+  final Future<AiTestResult> Function(String provider) aiTestImage;
+}
+
+/// Platform settings: seller details printed on invoices, the website's
+/// contact details and ratings, and the AI provider.
 class AdminSettingsScreen extends StatefulWidget {
-  const AdminSettingsScreen({super.key});
+  const AdminSettingsScreen({
+    super.key,
+    this.actions = const SettingsActions(),
+    this.siteLoad = AdminService.siteSettings,
+    this.siteSave = AdminService.saveSiteSettings,
+  });
+
+  final SettingsActions actions;
+  final Future<SiteSettings> Function() siteLoad;
+  final Future<SiteSettings> Function(SiteSettings) siteSave;
 
   @override
   State<AdminSettingsScreen> createState() => _AdminSettingsScreenState();
@@ -26,32 +56,37 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
       backgroundColor: surface,
       body: Column(
         children: [
-          Padding(
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: SizedBox(
-              width: double.infinity,
-              child: SegmentedButton<int>(
-                segments: const [
-                  ButtonSegment(
-                    value: 0,
-                    icon: Icon(Icons.receipt_long_rounded),
-                    label: Text('Invoice details'),
+            child: Row(
+              children: [
+                for (final (i, label, icon) in const [
+                  (0, 'Invoice details', Icons.receipt_long_rounded),
+                  (1, 'Website', Icons.language_rounded),
+                  (2, 'AI provider', Icons.auto_awesome_rounded),
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      avatar: Icon(icon, size: 18),
+                      label: Text(label),
+                      selected: _tab == i,
+                      showCheckmark: false,
+                      onSelected: (_) => setState(() => _tab = i),
+                    ),
                   ),
-                  ButtonSegment(
-                    value: 1,
-                    icon: Icon(Icons.auto_awesome_rounded),
-                    label: Text('AI provider'),
-                  ),
-                ],
-                selected: {_tab},
-                onSelectionChanged: (s) => setState(() => _tab = s.first),
-              ),
+              ],
             ),
           ),
           Expanded(
             child: IndexedStack(
               index: _tab,
-              children: const [_InvoiceTab(), _AiTab()],
+              children: [
+                _InvoiceTab(actions: widget.actions),
+                AdminSiteTab(load: widget.siteLoad, save: widget.siteSave),
+                _AiTab(actions: widget.actions),
+              ],
             ),
           ),
         ],
@@ -63,7 +98,9 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
 // ----------------------------------------------------------- Invoice details
 
 class _InvoiceTab extends StatefulWidget {
-  const _InvoiceTab();
+  const _InvoiceTab({required this.actions});
+
+  final SettingsActions actions;
 
   @override
   State<_InvoiceTab> createState() => _InvoiceTabState();
@@ -120,7 +157,7 @@ class _InvoiceTabState extends State<_InvoiceTab> {
 
   Future<void> _load() async {
     try {
-      final s = await AdminService.invoiceSettings();
+      final s = await widget.actions.invoiceLoad();
       if (!mounted) return;
       setState(() {
         _fill(s);
@@ -169,7 +206,7 @@ class _InvoiceTabState extends State<_InvoiceTab> {
     try {
       String? blank(TextEditingController c) =>
           c.text.trim().isEmpty ? null : c.text.trim();
-      final s = await AdminService.saveInvoiceSettings({
+      final s = await widget.actions.invoiceSave({
         'company_name': blank(_company),
         'address': blank(_address),
         'gstin': blank(_gstin),
@@ -303,7 +340,9 @@ class _InvoiceTabState extends State<_InvoiceTab> {
 // -------------------------------------------------------------- AI provider
 
 class _AiTab extends StatefulWidget {
-  const _AiTab();
+  const _AiTab({required this.actions});
+
+  final SettingsActions actions;
 
   @override
   State<_AiTab> createState() => _AiTabState();
@@ -318,7 +357,9 @@ class _AiTabState extends State<_AiTab> {
   String? _provider;
   final Map<String, TextEditingController> _keys = {};
   final Map<String, TextEditingController> _models = {};
+  final Map<String, TextEditingController> _balances = {};
   final _imageModel = TextEditingController();
+  final _openaiImage = TextEditingController();
   String? _testing;
 
   @override
@@ -329,7 +370,13 @@ class _AiTabState extends State<_AiTab> {
 
   @override
   void dispose() {
-    for (final c in [..._keys.values, ..._models.values, _imageModel]) {
+    for (final c in [
+      ..._keys.values,
+      ..._models.values,
+      ..._balances.values,
+      _imageModel,
+      _openaiImage,
+    ]) {
       c.dispose();
     }
     super.dispose();
@@ -342,13 +389,16 @@ class _AiTabState extends State<_AiTab> {
     for (final p in d.providers) {
       _keys.putIfAbsent(p.key, () => TextEditingController()).clear();
       _models.putIfAbsent(p.key, () => TextEditingController()).text = p.model;
+      _balances.putIfAbsent(p.key, () => TextEditingController()).text =
+          p.balance == null ? '' : _money(p.balance!);
     }
     _imageModel.text = d.geminiImageModel;
+    _openaiImage.text = d.openaiImageModel;
   }
 
   Future<void> _load() async {
     try {
-      final d = await AdminService.aiSettings();
+      final d = await widget.actions.aiLoad();
       if (!mounted) return;
       setState(() {
         _apply(d);
@@ -366,22 +416,43 @@ class _AiTabState extends State<_AiTab> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
+  /// 50 for 50.0, 12.5 for 12.5.
+  static String _money(double v) =>
+      v == v.roundToDouble() ? v.toInt().toString() : v.toString();
+
   Future<void> _save() async {
     final d = _data;
     if (d == null) return;
+    // A balance is a plain number, 0 or more. Blank means none entered.
+    final balances = <String, double?>{};
+    for (final p in d.providers) {
+      final text = _balances[p.key]!.text.trim();
+      final n = text.isEmpty ? null : double.tryParse(text);
+      if (text.isNotEmpty && (n == null || n < 0)) {
+        HapticFeedback.mediumImpact();
+        _message(
+          'The balance for ${_name(p.key)} must be a number, 0 or more.',
+        );
+        return;
+      }
+      balances[p.key] = n;
+    }
     setState(() => _saving = true);
     try {
       final body = <String, dynamic>{
         'is_active': _active,
         'active_provider': _provider,
         'gemini_image_model': _imageModel.text.trim(),
+        if (_openaiImage.text.trim().isNotEmpty)
+          'openai_image_model': _openaiImage.text.trim(),
+        for (final p in d.providers) '${p.key}_balance': balances[p.key],
         for (final p in d.providers)
           '${p.key}_model': _models[p.key]!.text.trim(),
         for (final p in d.providers)
           if (_keys[p.key]!.text.trim().isNotEmpty)
             '${p.key}_api_key': _keys[p.key]!.text.trim(),
       };
-      final saved = await AdminService.saveAiSettings(body);
+      final saved = await widget.actions.aiSave(body);
       if (!mounted) return;
       setState(() => _apply(saved));
       _message('AI provider settings saved');
@@ -392,10 +463,21 @@ class _AiTabState extends State<_AiTab> {
     }
   }
 
-  Future<void> _test(String provider) async {
+  Future<void> _test(String provider) =>
+      _runTest(provider, widget.actions.aiTest, 'Provider works');
+
+  /// Asks for one small test image with the saved key and image model.
+  Future<void> _testImage(String provider) =>
+      _runTest(provider, widget.actions.aiTestImage, 'Image making works');
+
+  Future<void> _runTest(
+    String provider,
+    Future<AiTestResult> Function(String) run,
+    String okTitle,
+  ) async {
     setState(() => _testing = provider);
     try {
-      final r = await AdminService.testAiProvider(provider);
+      final r = await run(provider);
       if (!mounted) return;
       await showDialog<void>(
         context: context,
@@ -404,7 +486,7 @@ class _AiTabState extends State<_AiTab> {
             r.ok ? Icons.check_circle_rounded : Icons.error_rounded,
             color: r.ok ? good : bad,
           ),
-          title: Text(r.ok ? 'Provider works' : 'Test failed'),
+          title: Text(r.ok ? okTitle : 'Test failed'),
           content: Text(r.message),
           actions: [
             TextButton(
@@ -576,14 +658,73 @@ class _AiTabState extends State<_AiTab> {
                         : 'Paste the key',
                   ).copyWith(fillColor: surface),
                 ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _balances[p.key],
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+                  ],
+                  decoration:
+                      adminInput(
+                        'Balance loaded (USD)',
+                        hint: 'e.g. 50',
+                      ).copyWith(
+                        fillColor: surface,
+                        helperText:
+                            'Providers do not tell us this, so enter it. AI '
+                            'Insights shows balance minus spend.',
+                        helperMaxLines: 3,
+                      ),
+                ),
                 if (p.key == 'gemini') ...[
                   const SizedBox(height: 12),
                   TextField(
                     controller: _imageModel,
-                    decoration: adminInput(
-                      'Image model',
-                    ).copyWith(fillColor: surface),
+                    decoration: adminInput('Image model').copyWith(
+                      fillColor: surface,
+                      helperText:
+                          'An image model, such as gemini-2.5-flash-image. '
+                          'The text model above cannot make images.',
+                      helperMaxLines: 3,
+                    ),
                   ),
+                ],
+                if (p.key == 'openai') ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _openaiImage,
+                    decoration:
+                        adminInput(
+                          'Image model',
+                          hint: d.openaiImageModel.isEmpty
+                              ? 'gpt-image-1'
+                              : d.openaiImageModel,
+                        ).copyWith(
+                          fillColor: surface,
+                          helperText:
+                              'The exact image model your OpenAI account has. '
+                              'gpt-image-1 needs your organisation to be verified.',
+                          helperMaxLines: 3,
+                        ),
+                  ),
+                  if (d.openaiImageModels.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Wrap(
+                        spacing: 8,
+                        children: [
+                          for (final m in d.openaiImageModels)
+                            ActionChip(
+                              label: Text(m),
+                              onPressed: () =>
+                                  setState(() => _openaiImage.text = m),
+                            ),
+                        ],
+                      ),
+                    ),
                 ],
                 const SizedBox(height: 8),
                 Align(
@@ -604,6 +745,17 @@ class _AiTabState extends State<_AiTab> {
                     ),
                   ),
                 ),
+                if (p.key == 'gemini' || p.key == 'openai')
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: (_testing != null || !p.hasKey)
+                          ? null
+                          : () => _testImage(p.key),
+                      icon: const Icon(Icons.image_rounded, size: 18),
+                      label: const Text('Test image making'),
+                    ),
+                  ),
               ],
             ),
           ),

@@ -2,6 +2,8 @@ import '../models/account_models.dart';
 import '../models/admin_ai_models.dart';
 import '../models/admin_models.dart';
 import '../models/admin_pricing_models.dart';
+import '../models/admin_site_models.dart';
+import '../models/admin_team_models.dart';
 import '../models/gbp_models.dart';
 import 'api_service.dart';
 
@@ -41,8 +43,56 @@ class AdminService {
     return asStr(res['status']);
   }
 
-  static Future<void> assignPlan(String id, String planId) async {
-    await _api.post('/admin/companies/$id/plan', body: {'plan_id': planId});
+  /// Puts a company on a plan for [months] (1 to 120; the plan's own cycle
+  /// when null). An empty [planId] removes the plan.
+  static Future<void> assignPlan(
+    String id,
+    String planId, {
+    int? months,
+  }) async {
+    await _api.post(
+      '/admin/companies/$id/plan',
+      body: {
+        'plan_id': planId,
+        if (planId.isNotEmpty && months != null) 'duration_months': months,
+      },
+    );
+  }
+
+  /// Sets the company's own GBP location limit: a number, 'unlimited', or
+  /// null to go back to the plan's limit. Returns the override and the limit
+  /// now in force (null is unlimited).
+  static Future<({int? override, int? effective})> setLocationLimit(
+    String id,
+    Object? limit,
+  ) async {
+    final res = await _api.post(
+      '/admin/companies/$id/location-limit',
+      body: {'location_limit': limit},
+    );
+    return (
+      override: res['location_limit_override'] == null
+          ? null
+          : asInt(res['location_limit_override']),
+      effective: res['location_limit_effective'] == null
+          ? null
+          : asInt(res['location_limit_effective']),
+    );
+  }
+
+  /// Turns the one-click GBP Lead Automation funnel on or off for a company.
+  /// Returns the server's message.
+  static Future<String> setLeadFlow(String id, bool enabled) async {
+    final res = await _api.post(
+      '/admin/companies/$id/lead-flow',
+      body: {'enabled': enabled},
+    );
+    final text = asStr(res['message']);
+    return text.isEmpty
+        ? (enabled
+              ? 'Lead Automation turned on.'
+              : 'Lead Automation turned off.')
+        : text;
   }
 
   static Future<int> addCredits(String id, int amount) async {
@@ -210,6 +260,148 @@ class AdminService {
     final res = await _api.put('/admin/ai-settings', body: body);
     return AiSettingsData.fromJson(asMap(res['ai']));
   }
+
+  /// Asks the provider for one small test image, to confirm image making
+  /// works with the saved key and image model.
+  static Future<AiTestResult> testAiImage(String provider) async {
+    final res = await _api.post(
+      '/admin/ai-settings/test-image',
+      body: {'provider': provider},
+      timeout: kAiTimeout,
+    );
+    final r = asMap(res['result']);
+    final ok = r['ok'] == true;
+    final message = asStr(r['message']);
+    return AiTestResult(
+      ok: ok,
+      message: ok
+          ? 'Image making works. Model ${asStr(r['model'])}.'
+          : (message.isEmpty ? 'The test image could not be made.' : message),
+    );
+  }
+
+  // ---- BDM team ----
+
+  static Future<List<BdmUser>> bdms() async {
+    final res = await _api.get('/admin/bdms');
+    return asMaps(res['bdms']).map(BdmUser.fromJson).toList();
+  }
+
+  /// Adds a BDM login, or changes one when [id] is given.
+  static Future<void> saveBdm(String? id, Map<String, dynamic> body) async {
+    if (id == null) {
+      await _api.post('/admin/bdms', body: body);
+    } else {
+      await _api.put('/admin/bdms/$id', body: body);
+    }
+  }
+
+  static Future<void> deleteBdm(String id) async {
+    await _api.delete('/admin/bdms/$id');
+  }
+
+  // ---- API keys (CRM) ----
+
+  static Future<List<ApiKeyItem>> apiKeys() async {
+    final res = await _api.get('/api-keys');
+    return asMaps(res['keys']).map(ApiKeyItem.fromJson).toList();
+  }
+
+  /// Makes a key for one customer. The secret comes back this once only.
+  static Future<NewApiKey> createApiKey(String name, String companyId) async =>
+      NewApiKey.fromJson(
+        await _api.post(
+          '/api-keys',
+          body: {'name': name, 'company_id': companyId},
+        ),
+      );
+
+  static Future<void> revokeApiKey(int id) async {
+    await _api.delete('/api-keys/$id');
+  }
+
+  // ---- Website: clients and work ----
+
+  static Future<List<SiteClient>> siteClients() async {
+    final res = await _api.get('/admin/clients');
+    return asMaps(res['clients']).map(SiteClient.fromJson).toList();
+  }
+
+  /// Adds a client, or changes one when [id] is given.
+  static Future<SiteClient> saveSiteClient(
+    String? id,
+    Map<String, dynamic> body,
+  ) async {
+    final res = id == null
+        ? await _api.post('/admin/clients', body: body)
+        : await _api.put('/admin/clients/$id', body: body);
+    return SiteClient.fromJson(asMap(res['client']));
+  }
+
+  static Future<void> deleteSiteClient(String id) async {
+    await _api.delete('/admin/clients/$id');
+  }
+
+  /// Uploads a logo or picture and returns its public address. The server
+  /// takes jpg, png, webp, gif and svg up to 4 MB.
+  static Future<String> uploadSiteImage(
+    List<int> bytes,
+    String filename,
+  ) async {
+    final res = await _api.upload(
+      '/admin/clients/upload-logo',
+      field: 'file',
+      bytes: bytes,
+      filename: filename,
+    );
+    final url = asStr(res['url']);
+    if (url.isEmpty) {
+      throw ApiException(
+        'The picture could not be uploaded. Please try again.',
+      );
+    }
+    return url;
+  }
+
+  static Future<SiteWorkData> siteWork() async {
+    final res = await _api.get('/admin/work');
+    return SiteWorkData(
+      items: asMaps(res['items']).map(SiteWork.fromJson).toList(),
+      categories: res['categories'] is List
+          ? (res['categories'] as List).map((e) => '$e').toList()
+          : const [],
+    );
+  }
+
+  static Future<SiteWork> saveSiteWork(
+    String? id,
+    Map<String, dynamic> body,
+  ) async {
+    final res = id == null
+        ? await _api.post('/admin/work', body: body)
+        : await _api.put('/admin/work/$id', body: body);
+    return SiteWork.fromJson(asMap(res['item']));
+  }
+
+  static Future<void> deleteSiteWork(String id) async {
+    await _api.delete('/admin/work/$id');
+  }
+
+  // ---- Website contact details ----
+
+  static Future<SiteSettings> siteSettings() async => SiteSettings.fromJson(
+    asMap((await _api.get('/admin/site-settings'))['site_settings']),
+  );
+
+  static Future<SiteSettings> saveSiteSettings(SiteSettings s) async =>
+      SiteSettings.fromJson(
+        asMap(
+          (await _api.put(
+            '/admin/site-settings',
+            body: s.toJson(),
+          ))['site_settings'],
+        ),
+      );
 
   static Future<AiTestResult> testAiProvider(String provider) async {
     final res = await _api.post(

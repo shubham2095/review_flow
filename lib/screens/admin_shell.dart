@@ -8,6 +8,9 @@ import '../widgets/drawer_swipe.dart';
 import '../widgets/fade_indexed_stack.dart';
 import '../theme/brand.dart';
 import 'admin_ai_insights_screen.dart';
+import 'admin_api_keys_screen.dart';
+import 'admin_bdm_screen.dart';
+import 'admin_clients_screen.dart';
 import 'admin_companies_screen.dart';
 import 'admin_company_filters.dart';
 import 'admin_dashboard_screen.dart';
@@ -17,6 +20,7 @@ import 'admin_plans_screen.dart';
 import 'admin_pricing_screen.dart';
 import 'admin_settings_screen.dart';
 import 'admin_support_screen.dart';
+import 'admin_work_screen.dart';
 import 'profile_screen.dart';
 
 /// Layout for the platform super admin: a royal drawer with the admin sections.
@@ -38,7 +42,7 @@ class _AdminShellState extends State<AdminShell> {
   static const _companies = 1;
   static const _plans = 2;
   static const _payments = 5;
-  static const _profile = 9;
+  static const _profile = 13;
 
   final _dashboardKey = GlobalKey<AdminDashboardScreenState>();
 
@@ -67,8 +71,12 @@ class _AdminShellState extends State<AdminShell> {
     ('Credit packs', 'AI credit packs for sale', Icons.bolt_rounded),
     ('Payments', 'Every plan invoice', Icons.payments_rounded),
     ('Support', 'Tickets from all companies', Icons.support_agent_rounded),
-    ('Settings', 'Invoice details and AI provider', Icons.settings_rounded),
+    ('Settings', 'Invoice, website and AI provider', Icons.settings_rounded),
     ('AI insights', 'What the AI providers have cost', Icons.insights_rounded),
+    ('Our clients', 'Brands shown on the website', Icons.storefront_rounded),
+    ('Our work', 'Portfolio shown on the website', Icons.work_rounded),
+    ('BDM team', 'Sales logins for the lead desk', Icons.groups_rounded),
+    ('API keys', 'CRM keys for customers', Icons.vpn_key_rounded),
     ('My profile', 'Your details and password', Icons.person_rounded),
   ];
 
@@ -162,6 +170,14 @@ class _AdminShellState extends State<AdminShell> {
         return const AdminSettingsScreen();
       case 8:
         return const AdminAiInsightsScreen();
+      case 9:
+        return const AdminClientsScreen();
+      case 10:
+        return const AdminWorkScreen();
+      case 11:
+        return const AdminBdmScreen();
+      case 12:
+        return const AdminApiKeysScreen();
       default:
         return ProfileScreen(
           onSignedOut: widget.onSignedOut,

@@ -14,6 +14,9 @@ class AdminCompany {
     this.agentsLimit,
     this.trialEndsAt,
     this.createdAt,
+    this.locationLimitOverride,
+    this.locationLimitEffective,
+    this.leadFlowEnabled = false,
   });
 
   factory AdminCompany.fromJson(Map<String, dynamic> j) => AdminCompany(
@@ -29,6 +32,13 @@ class AdminCompany {
     agentsLimit: j['agents_limit'] == null ? null : asInt(j['agents_limit']),
     trialEndsAt: asDate(j['trial_ends_at']),
     createdAt: asDate(j['created_at']),
+    locationLimitOverride: j['location_limit_override'] == null
+        ? null
+        : asInt(j['location_limit_override']),
+    locationLimitEffective: j['location_limit_effective'] == null
+        ? null
+        : asInt(j['location_limit_effective']),
+    leadFlowEnabled: j['lead_flow_enabled'] == true,
   );
 
   final String id;
@@ -46,7 +56,27 @@ class AdminCompany {
   final DateTime? trialEndsAt;
   final DateTime? createdAt;
 
+  /// The limit an admin set for this company: null means none (the plan's
+  /// limit applies), a negative number means unlimited.
+  final int? locationLimitOverride;
+
+  /// The limit in force, from the override or the plan. Null means unlimited.
+  final int? locationLimitEffective;
+
+  /// Whether the one-click GBP Lead Automation funnel is on for the company.
+  final bool leadFlowEnabled;
+
   bool get suspended => status == 'suspended';
+
+  /// An admin has set a limit of their own.
+  bool get hasCustomLocationLimit => locationLimitOverride != null;
+
+  /// "5 locations", "1 location" or "Unlimited locations".
+  String get locationLimitLabel {
+    final n = locationLimitEffective;
+    if (n == null || n < 0) return 'Unlimited locations';
+    return n == 1 ? '1 location' : '$n locations';
+  }
 }
 
 class AdminPlanOption {
@@ -246,6 +276,7 @@ class AiProviderInfo {
     required this.model,
     required this.modelDefault,
     this.keyLast4,
+    this.balance,
   });
 
   final String key;
@@ -256,6 +287,10 @@ class AiProviderInfo {
   final String? keyLast4;
   final String model;
   final String modelDefault;
+
+  /// What the admin says is loaded on this provider, in US dollars. Null when
+  /// nothing has been entered.
+  final double? balance;
 }
 
 class AiSettingsData {
@@ -264,6 +299,8 @@ class AiSettingsData {
     required this.providers,
     required this.geminiImageModel,
     required this.canGenerateImages,
+    this.openaiImageModel = '',
+    this.openaiImageModels = const [],
     this.activeProvider,
     this.effectiveProvider,
   });
@@ -280,6 +317,9 @@ class AiSettingsData {
           keyLast4: p['key_last4']?.toString(),
           model: asStr(p['model']),
           modelDefault: asStr(p['model_default']),
+          balance: p['balance'] == null
+              ? null
+              : double.tryParse(p['balance'].toString()),
         ),
       );
     });
@@ -290,6 +330,10 @@ class AiSettingsData {
       providers: providers,
       geminiImageModel: asStr(j['gemini_image_model']),
       canGenerateImages: j['can_generate_images'] == true,
+      openaiImageModel: asStr(j['openai_image_model']),
+      openaiImageModels: j['openai_image_models'] is List
+          ? (j['openai_image_models'] as List).map((e) => '$e').toList()
+          : const [],
     );
   }
 
@@ -299,6 +343,10 @@ class AiSettingsData {
   final List<AiProviderInfo> providers;
   final String geminiImageModel;
   final bool canGenerateImages;
+
+  /// The OpenAI image model in use, and the ones the server suggests.
+  final String openaiImageModel;
+  final List<String> openaiImageModels;
 }
 
 class AiTestResult {
@@ -306,6 +354,99 @@ class AiTestResult {
 
   final bool ok;
   final String message;
+}
+
+/// One rating card on the website's home page.
+class SiteRating {
+  const SiteRating(this.score, this.count);
+
+  final String score;
+  final String count;
+
+  SiteRating copyWith({String? score, String? count}) =>
+      SiteRating(score ?? this.score, count ?? this.count);
+}
+
+/// The stores and sites whose ratings the home page shows, in order.
+const kSiteRatingPlatforms = <(String, String)>[
+  ('app_store', 'App Store'),
+  ('google_play', 'Google Play'),
+  ('google', 'Google'),
+  ('trustpilot', 'Trustpilot'),
+];
+
+const kDefaultSiteRatings = <String, SiteRating>{
+  'app_store': SiteRating('4.8', '247 ratings'),
+  'google_play': SiteRating('4.6', '676 ratings'),
+  'google': SiteRating('4.8', '2,347 reviews'),
+  'trustpilot': SiteRating('4.6', '176 reviews'),
+};
+
+/// The contact details and ratings shown on the public website.
+class SiteSettings {
+  const SiteSettings({
+    this.email = '',
+    this.phone = '',
+    this.whatsapp = '',
+    this.address = '',
+    this.facebook = '',
+    this.instagram = '',
+    this.youtube = '',
+    this.linkedin = '',
+    this.ratings = kDefaultSiteRatings,
+  });
+
+  factory SiteSettings.fromJson(Map<String, dynamic> j) {
+    final r = asMap(j['ratings']);
+    return SiteSettings(
+      email: asStr(j['email']),
+      phone: asStr(j['phone']),
+      whatsapp: asStr(j['whatsapp']),
+      address: asStr(j['address']),
+      facebook: asStr(j['facebook']),
+      instagram: asStr(j['instagram']),
+      youtube: asStr(j['youtube']),
+      linkedin: asStr(j['linkedin']),
+      ratings: {
+        for (final p in kSiteRatingPlatforms)
+          p.$1: r[p.$1] is Map
+              ? SiteRating(
+                  asStr(asMap(r[p.$1])['score']),
+                  asStr(asMap(r[p.$1])['count']),
+                )
+              : kDefaultSiteRatings[p.$1]!,
+      },
+    );
+  }
+
+  final String email;
+  final String phone;
+  final String whatsapp;
+  final String address;
+  final String facebook;
+  final String instagram;
+  final String youtube;
+  final String linkedin;
+  final Map<String, SiteRating> ratings;
+
+  /// What is sent to the server. A blank text is sent as null.
+  Map<String, dynamic> toJson() {
+    String? blank(String v) => v.trim().isEmpty ? null : v.trim();
+    return {
+      'email': blank(email),
+      'phone': blank(phone),
+      'whatsapp': blank(whatsapp),
+      'address': blank(address),
+      'facebook': blank(facebook),
+      'instagram': blank(instagram),
+      'youtube': blank(youtube),
+      'linkedin': blank(linkedin),
+      'ratings': {
+        for (final e in ratings.entries)
+          e.key: {'score': e.value.score.trim(), 'count': e.value.count.trim()},
+      },
+    };
+  }
 }
 
 class InvoiceSettings {

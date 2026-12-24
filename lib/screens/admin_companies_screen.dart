@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../models/admin_models.dart';
@@ -11,9 +12,40 @@ import '../widgets/date_format.dart';
 import '../widgets/fade_in.dart';
 import 'admin_company_filters.dart';
 
+/// What the companies screen asks the server to do. Tests give their own.
+class CompanyActions {
+  const CompanyActions({
+    this.load = AdminService.companies,
+    this.assignPlan = _assignPlanOnServer,
+    this.setLocationLimit = AdminService.setLocationLimit,
+    this.setLeadFlow = AdminService.setLeadFlow,
+  });
+
+  final Future<({List<AdminCompany> companies, List<AdminPlanOption> plans})>
+  Function()
+  load;
+  final Future<void> Function(String id, String planId, {int? months})
+  assignPlan;
+  final Future<({int? override, int? effective})> Function(
+    String id,
+    Object? limit,
+  )
+  setLocationLimit;
+  final Future<String> Function(String id, bool enabled) setLeadFlow;
+}
+
+Future<void> _assignPlanOnServer(String id, String planId, {int? months}) =>
+    AdminService.assignPlan(id, planId, months: months);
+
 /// All companies (tenants) on the platform.
 class AdminCompaniesScreen extends StatefulWidget {
-  const AdminCompaniesScreen({super.key, this.filterRequest});
+  const AdminCompaniesScreen({
+    super.key,
+    this.filterRequest,
+    this.actions = const CompanyActions(),
+  });
+
+  final CompanyActions actions;
 
   /// How the dashboard narrows this list. It is read once, then cleared.
   final ValueNotifier<AdminCompanyFilter?>? filterRequest;
@@ -66,7 +98,7 @@ class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
 
   Future<void> _load() async {
     try {
-      final r = await AdminService.companies();
+      final r = await widget.actions.load();
       if (!mounted) return;
       setState(() {
         _companies = r.companies;
@@ -115,34 +147,39 @@ class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
   }
 
   Future<void> _assignPlan(AdminCompany c) async {
-    final planId = await showAdminSheet<String>(
+    final choice = await showAdminSheet<PlanChoice>(
       context,
-      (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AdminSheetHeader('Plan for ${c.name}'),
-              if (_plans.isEmpty)
-                const Text('No active plans. Create one first.'),
-              for (final p in _plans)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(p.name),
-                  trailing: p.id == c.planId
-                      ? const Icon(Icons.check_circle_rounded, color: good)
-                      : null,
-                  onTap: () => Navigator.pop(ctx, p.id),
-                ),
-            ],
-          ),
-        ),
-      ),
+      (_) => CompanyPlanSheet(company: c, plans: _plans),
     );
-    if (planId == null) return;
-    await _run(c, () => AdminService.assignPlan(c.id, planId), 'Plan assigned');
+    if (choice == null) return;
+    await _run(
+      c,
+      () =>
+          widget.actions.assignPlan(c.id, choice.planId, months: choice.months),
+      choice.planId.isEmpty ? 'Plan removed' : 'Plan assigned',
+    );
+  }
+
+  /// A company's own GBP location limit, instead of the plan's.
+  Future<void> _setLocationLimit(AdminCompany c) async {
+    final choice = await showAdminSheet<LocationLimitChoice>(
+      context,
+      (_) => LocationLimitSheet(company: c),
+    );
+    if (choice == null) return;
+    await _run(
+      c,
+      () => widget.actions.setLocationLimit(c.id, choice.value),
+      'Location limit updated',
+    );
+  }
+
+  /// Turns the one-click GBP Lead Automation funnel on or off. It can be
+  /// switched back at any time, so it does not ask first.
+  Future<void> _toggleLeadFlow(AdminCompany c) async {
+    await _run(c, () async {
+      _snack(await widget.actions.setLeadFlow(c.id, !c.leadFlowEnabled));
+    }, '');
   }
 
   Future<void> _addCredits(AdminCompany c) async {
@@ -245,6 +282,10 @@ class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
         await _toggle(c);
       case 'reset':
         await _resetLocations(c);
+      case 'limit':
+        await _setLocationLimit(c);
+      case 'lead':
+        await _toggleLeadFlow(c);
     }
   }
 
@@ -377,6 +418,8 @@ class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
                           ),
                           onToggle: () => _toggle(list[i]),
                           onResetLocations: () => _resetLocations(list[i]),
+                          onLocationLimit: () => _setLocationLimit(list[i]),
+                          onLeadFlow: () => _toggleLeadFlow(list[i]),
                           onDelete: () => _delete(list[i]),
                         ),
                       ),
@@ -398,6 +441,8 @@ class _CompanyCard extends StatelessWidget {
     required this.onUsers,
     required this.onToggle,
     required this.onResetLocations,
+    required this.onLocationLimit,
+    required this.onLeadFlow,
     required this.onDelete,
   });
 
@@ -410,6 +455,8 @@ class _CompanyCard extends StatelessWidget {
   final VoidCallback onUsers;
   final VoidCallback onToggle;
   final VoidCallback onResetLocations;
+  final VoidCallback onLocationLimit;
+  final VoidCallback onLeadFlow;
   final VoidCallback onDelete;
 
   @override
@@ -472,6 +519,10 @@ class _CompanyCard extends StatelessWidget {
                               onToggle();
                             case 'reset':
                               onResetLocations();
+                            case 'limit':
+                              onLocationLimit();
+                            case 'lead':
+                              onLeadFlow();
                             case 'delete':
                               onDelete();
                           }
@@ -496,6 +547,18 @@ class _CompanyCard extends StatelessWidget {
                           PopupMenuItem(
                             value: 'toggle',
                             child: Text(c.suspended ? 'Reactivate' : 'Suspend'),
+                          ),
+                          const PopupMenuItem(
+                            value: 'limit',
+                            child: Text('Location limit'),
+                          ),
+                          PopupMenuItem(
+                            value: 'lead',
+                            child: Text(
+                              c.leadFlowEnabled
+                                  ? 'Turn Lead Automation off'
+                                  : 'Turn Lead Automation on',
+                            ),
                           ),
                           const PopupMenuItem(
                             value: 'reset',
@@ -541,6 +604,19 @@ class _CompanyCard extends StatelessWidget {
                             muted,
                           ),
                           _Meta(Icons.support_agent_rounded, agents, muted),
+                          _Meta(
+                            Icons.place_rounded,
+                            c.hasCustomLocationLimit
+                                ? '${c.locationLimitLabel} (custom)'
+                                : c.locationLimitLabel,
+                            c.hasCustomLocationLimit ? royalIndigo : muted,
+                          ),
+                          if (c.leadFlowEnabled)
+                            const _Meta(
+                              Icons.bolt_rounded,
+                              'Lead Automation on',
+                              good,
+                            ),
                           if (trial != null)
                             _Meta(Icons.hourglass_bottom_rounded, trial, warn),
                           if (c.createdAt != null)
@@ -624,6 +700,13 @@ class CompanyDetailsSheet extends StatelessWidget {
             _row('Email', c.ownerEmail),
             _row('Users', '${c.usersCount}'),
             _row('Agents', agentsLabel(c)),
+            _row(
+              'GBP locations',
+              c.hasCustomLocationLimit
+                  ? '${c.locationLimitLabel} (set by you)'
+                  : '${c.locationLimitLabel} (from the plan)',
+            ),
+            _row('Lead Automation', c.leadFlowEnabled ? 'On' : 'Off'),
             _row('Trial', trialLabel(c) ?? ''),
             _row('Joined', c.createdAt == null ? '' : fmtDate(c.createdAt!)),
             const SizedBox(height: 12),
@@ -652,6 +735,25 @@ class CompanyDetailsSheet extends StatelessWidget {
                   label: const Text('Edit'),
                 ),
                 OutlinedButton.icon(
+                  onPressed: () => Navigator.pop(context, 'limit'),
+                  icon: const Icon(Icons.place_rounded, size: 18),
+                  label: const Text('Location limit'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.pop(context, 'lead'),
+                  icon: Icon(
+                    c.leadFlowEnabled
+                        ? Icons.bolt_rounded
+                        : Icons.bolt_outlined,
+                    size: 18,
+                  ),
+                  label: Text(
+                    c.leadFlowEnabled
+                        ? 'Lead Automation: on'
+                        : 'Lead Automation: off',
+                  ),
+                ),
+                OutlinedButton.icon(
                   onPressed: () => Navigator.pop(context, 'reset'),
                   icon: const Icon(Icons.restart_alt_rounded, size: 18),
                   label: const Text('Reset locations'),
@@ -668,6 +770,238 @@ class CompanyDetailsSheet extends StatelessWidget {
                 c.suspended ? 'Reactivate company' : 'Suspend company',
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The plan an admin picked and for how long. An empty [planId] means no plan.
+class PlanChoice {
+  const PlanChoice(this.planId, this.months);
+
+  final String planId;
+  final int? months;
+}
+
+/// Picks a plan for a company and how long it runs, or takes the plan away.
+class CompanyPlanSheet extends StatefulWidget {
+  const CompanyPlanSheet({
+    super.key,
+    required this.company,
+    required this.plans,
+  });
+
+  final AdminCompany company;
+  final List<AdminPlanOption> plans;
+
+  @override
+  State<CompanyPlanSheet> createState() => _CompanyPlanSheetState();
+}
+
+class _CompanyPlanSheetState extends State<CompanyPlanSheet> {
+  static const _durations = [1, 3, 6, 12];
+  int _months = 1;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.company;
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            AdminSheetHeader('Plan for ${c.name}'),
+            Text(
+              'How long should the plan run?',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: ink,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final m in _durations)
+                  ChoiceChip(
+                    label: Text(m == 1 ? '1 month' : '$m months'),
+                    selected: _months == m,
+                    onSelected: (_) => setState(() => _months = m),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (widget.plans.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Text('No active plans. Create one first.'),
+              ),
+            for (final p in widget.plans)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(p.name),
+                trailing: p.id == c.planId
+                    ? const Icon(Icons.check_circle_rounded, color: good)
+                    : null,
+                onTap: () => Navigator.pop(context, PlanChoice(p.id, _months)),
+              ),
+            if (c.planId != null)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'No plan (remove the plan)',
+                  style: TextStyle(color: bad),
+                ),
+                onTap: () => Navigator.pop(context, const PlanChoice('', null)),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// What an admin chose for a company's location limit. A null [value] means
+/// "use the plan's limit"; otherwise a whole number or 'unlimited'.
+class LocationLimitChoice {
+  const LocationLimitChoice(this.value);
+
+  final Object? value;
+}
+
+/// Sets a company's own GBP location limit, which replaces the plan's.
+class LocationLimitSheet extends StatefulWidget {
+  const LocationLimitSheet({super.key, required this.company});
+
+  final AdminCompany company;
+
+  @override
+  State<LocationLimitSheet> createState() => _LocationLimitSheetState();
+}
+
+enum _LimitMode { plan, unlimited, number }
+
+class _LocationLimitSheetState extends State<LocationLimitSheet> {
+  final _number = TextEditingController();
+  late _LimitMode _mode;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final o = widget.company.locationLimitOverride;
+    if (o == null) {
+      _mode = _LimitMode.plan;
+    } else if (o < 0) {
+      _mode = _LimitMode.unlimited;
+    } else {
+      _mode = _LimitMode.number;
+      _number.text = '$o';
+    }
+  }
+
+  @override
+  void dispose() {
+    _number.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    switch (_mode) {
+      case _LimitMode.plan:
+        Navigator.pop(context, const LocationLimitChoice(null));
+      case _LimitMode.unlimited:
+        Navigator.pop(context, const LocationLimitChoice('unlimited'));
+      case _LimitMode.number:
+        final n = int.tryParse(_number.text.trim());
+        if (n == null || n < 0 || n > 100000) {
+          setState(() => _error = 'Enter a whole number from 0 to 100000.');
+          return;
+        }
+        Navigator.pop(context, LocationLimitChoice(n));
+    }
+  }
+
+  Widget _option(_LimitMode m, String title, String subtitle) {
+    final on = _mode == m;
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(
+        on
+            ? Icons.radio_button_checked_rounded
+            : Icons.radio_button_off_rounded,
+        color: on ? royalIndigo : muted,
+      ),
+      title: Text(title),
+      subtitle: Text(subtitle),
+      onTap: () => setState(() {
+        _mode = m;
+        _error = null;
+      }),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.company;
+    final o = c.locationLimitOverride;
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          12,
+          20,
+          20 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            AdminSheetHeader('Location limit for ${c.name}'),
+            Text(
+              o == null
+                  ? 'Right now: ${c.locationLimitLabel}, from the plan.'
+                  : 'Right now: ${c.locationLimitLabel}, set by you.',
+              style: GoogleFonts.plusJakartaSans(fontSize: 12.5, color: muted),
+            ),
+            const SizedBox(height: 6),
+            _option(
+              _LimitMode.plan,
+              "Use the plan's limit",
+              'No limit of your own for this company.',
+            ),
+            _option(
+              _LimitMode.unlimited,
+              'Unlimited',
+              'They can connect as many locations as they like.',
+            ),
+            _option(
+              _LimitMode.number,
+              'A number',
+              'Replaces the plan for this company.',
+            ),
+            if (_mode == _LimitMode.number)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: TextField(
+                  controller: _number,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: adminInput(
+                    'How many locations',
+                  ).copyWith(errorText: _error),
+                  onChanged: (_) {
+                    if (_error != null) setState(() => _error = null);
+                  },
+                ),
+              ),
+            const SizedBox(height: 14),
+            FilledButton(onPressed: _save, child: const Text('Save limit')),
           ],
         ),
       ),
