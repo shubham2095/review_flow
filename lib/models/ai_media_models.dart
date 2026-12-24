@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'gbp_models.dart' show asDate, asMap, asMaps, asStr;
+import 'gbp_models.dart' show asDate, asInt, asMap, asMaps, asStr;
 
 /// The goal of a post, for "Suggest for my business". The keys are the ones
 /// the server knows (backend GbpAiService::THEMES, the web's postThemes.ts).
@@ -81,17 +81,40 @@ class AiMedia {
 
 /// What POST /ai-media returns.
 class AiMediaResult {
-  const AiMediaResult({required this.media, required this.madeImage});
+  const AiMediaResult({
+    required this.media,
+    required this.madeImage,
+    this.branded = false,
+    this.reason = '',
+    this.credits,
+  });
 
-  factory AiMediaResult.fromJson(Map<String, dynamic> j) => AiMediaResult(
-    media: AiMedia.fromJson(asMap(j['media'])),
-    madeImage: asStr(j['source']) == 'ai',
-  );
+  factory AiMediaResult.fromJson(Map<String, dynamic> j) {
+    final source = asStr(j['source']);
+    return AiMediaResult(
+      media: AiMedia.fromJson(asMap(j['media'])),
+      // A "branded" graphic is a real picture too, and it is charged.
+      madeImage: source == 'ai' || source == 'branded',
+      branded: source == 'branded',
+      reason: asStr(j['reason']),
+      credits: j['credits'] == null ? null : asInt(j['credits']),
+    );
+  }
 
   final AiMedia media;
 
   /// False when only a placeholder was saved (and no credits were used).
   final bool madeImage;
+
+  /// True when the AI photo models were not available and the server drew a
+  /// branded graphic for the business instead.
+  final bool branded;
+
+  /// Why the AI photo model was not used (empty when it was).
+  final String reason;
+
+  /// Credits left after this, when the server says.
+  final int? credits;
 }
 
 List<AiMedia> aiMediaList(Map<String, dynamic> res) =>

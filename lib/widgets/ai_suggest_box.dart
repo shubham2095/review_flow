@@ -21,6 +21,7 @@ class AiSuggestBox extends StatefulWidget {
     this.enabled = true,
     this.suggest,
     this.locationId,
+    this.onCaption,
   });
 
   /// The "Describe the image" box this fills.
@@ -32,6 +33,10 @@ class AiSuggestBox extends StatefulWidget {
 
   /// The location to suggest for; the one chosen in the top bar by default.
   final String? Function()? locationId;
+
+  /// Told the caption each time a suggestion arrives, so it can be used when
+  /// the image is posted.
+  final ValueChanged<String>? onCaption;
 
   @override
   State<AiSuggestBox> createState() => _AiSuggestBoxState();
@@ -95,6 +100,7 @@ class _AiSuggestBoxState extends State<AiSuggestBox> {
         _busy = false;
         _caption = s.caption;
       });
+      widget.onCaption?.call(s.caption);
     } catch (e) {
       if (!mounted) return;
       HapticFeedback.lightImpact();

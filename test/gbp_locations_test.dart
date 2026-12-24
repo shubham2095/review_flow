@@ -345,7 +345,10 @@ void main() {
     testWidgets('keep only is not offered with one location', (tester) async {
       final calls = _Calls()..overview = _overview(other: []);
       await _open(tester, calls);
-      expect(find.byTooltip('More for Main branch'), findsNothing);
+      await tester.tap(find.byTooltip('More for Main branch'));
+      await tester.pumpAndSettle();
+      expect(find.text('Keep only this location'), findsNothing);
+      expect(find.text('Remove permanently'), findsOneWidget);
       expect(find.text('Not connected (0)'), findsNothing);
     });
 

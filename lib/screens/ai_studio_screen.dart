@@ -10,9 +10,11 @@ import 'package:share_plus/share_plus.dart';
 import '../models/ai_media_models.dart';
 import '../services/access_problem.dart';
 import '../services/ai_media_service.dart';
+import '../services/ai_publish_log.dart';
 import '../services/api_service.dart';
 import '../services/location_store.dart';
 import '../theme/brand.dart';
+import '../widgets/ai_publish_sheet.dart';
 import '../widgets/ai_suggest_box.dart';
 import '../widgets/date_format.dart';
 import '../widgets/offline_banner.dart';
@@ -48,6 +50,9 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
 
   /// The photo to build on, if one was picked.
   Uint8List? _reference;
+
+  /// The caption the AI last suggested, offered when an image is posted.
+  String _suggestedCaption = '';
   String _referenceName = 'reference.jpg';
 
   @override
@@ -161,8 +166,10 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
       setState(() {
         _items = [result.media, ..._items];
         _noticeIsError = !result.madeImage;
-        _notice = result.madeImage
-            ? 'Your image is ready.'
+        _notice = result.branded
+            ? 'Made a branded graphic for your business. AI photo images need a working image AI on the server.${result.credits != null ? ' ${result.credits} credits left.' : ''}'
+            : result.madeImage
+            ? 'Your image is ready.${result.credits != null ? ' ${result.credits} credits left.' : ''}'
             : 'The image AI could not make an image right now. A placeholder '
                   'was saved and no credits were used. Try again in a moment.';
       });
@@ -181,7 +188,10 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
 
   Future<void> _open(AiMedia m) async {
     final action = await Navigator.of(context).push<AiMediaAction>(
-      MaterialPageRoute(builder: (_) => AiMediaViewer(media: m)),
+      MaterialPageRoute(
+        builder: (_) =>
+            AiMediaViewer(media: m, suggestedCaption: _suggestedCaption),
+      ),
     );
     if (action == null || !mounted) return;
     switch (action) {
@@ -211,7 +221,11 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          AiSuggestBox(prompt: _prompt, enabled: !_making),
+          AiSuggestBox(
+            prompt: _prompt,
+            enabled: !_making,
+            onCaption: (c) => _suggestedCaption = c,
+          ),
           TextField(
             controller: _prompt,
             enabled: !_making,
@@ -468,9 +482,22 @@ enum AiMediaAction { reuse, delete }
 
 /// One image full screen, with its description and what you can do with it.
 class AiMediaViewer extends StatefulWidget {
-  const AiMediaViewer({super.key, required this.media});
+  const AiMediaViewer({
+    super.key,
+    required this.media,
+    this.suggestedCaption = '',
+    this.openPublish,
+    this.loadDone,
+  });
 
   final AiMedia media;
+
+  /// The caption the AI suggested; used when the image is posted.
+  final String suggestedCaption;
+
+  /// Test hooks: the publish sheet, and what was already done on this phone.
+  final Future<AiPublishOutcome?> Function(Set<String> done)? openPublish;
+  final Future<Set<String>> Function(String imageId)? loadDone;
 
   @override
   State<AiMediaViewer> createState() => _AiMediaViewerState();
@@ -479,6 +506,36 @@ class AiMediaViewer extends StatefulWidget {
 class _AiMediaViewerState extends State<AiMediaViewer> {
   late final Uint8List? _bytes = aiMediaBytes(widget.media.imageData);
   bool _sharing = false;
+  Set<String> _done = {};
+
+  @override
+  void initState() {
+    super.initState();
+    (widget.loadDone ?? AiPublishLog.doneFor)(widget.media.id).then((d) {
+      if (mounted) setState(() => _done = d);
+    });
+  }
+
+  Future<void> _publish() async {
+    final outcome = widget.openPublish != null
+        ? await widget.openPublish!(_done)
+        : await showModalBottomSheet<AiPublishOutcome>(
+            context: context,
+            isScrollControlled: true,
+            showDragHandle: false,
+            builder: (_) => AiPublishSheet(
+              media: widget.media,
+              suggestedCaption: widget.suggestedCaption,
+              alreadyDone: _done,
+            ),
+          );
+    if (outcome == null || !mounted) return;
+    if (outcome.action != 'draft') {
+      await AiPublishLog.mark(widget.media.id, outcome.action);
+      if (mounted) setState(() => _done = {..._done, outcome.action});
+    }
+    if (mounted) showToast(context, outcome.message);
+  }
 
   Future<void> _share() async {
     final bytes = _bytes;
@@ -628,6 +685,33 @@ class _AiMediaViewerState extends State<AiMediaViewer> {
                     ),
                   ),
                 const SizedBox(height: 10),
+                if (bytes != null) ...[
+                  if (_done.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          if (_done.contains(AiPublishLog.post))
+                            const InfoChip('Posted'),
+                          if (_done.contains(AiPublishLog.photo))
+                            const InfoChip('Added to photos'),
+                          if (_done.contains(AiPublishLog.schedule))
+                            const InfoChip('Scheduled'),
+                        ],
+                      ),
+                    ),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: _publish,
+                      icon: const Icon(Icons.publish_rounded, size: 18),
+                      label: const Text('Publish to Google'),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 Row(
                   children: [
                     Expanded(

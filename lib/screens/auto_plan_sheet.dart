@@ -2,17 +2,29 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../models/ai_media_models.dart';
 import '../services/api_service.dart';
 import '../services/gbp_service.dart';
 import '../theme/brand.dart';
 import '../widgets/sheet_notice.dart';
+import '../widgets/wa_ui.dart';
 
 /// Asks the AI for a batch of scheduled Google posts. Pops with the server's
 /// confirmation message when the plan was created.
 class AutoPlanSheet extends StatefulWidget {
-  const AutoPlanSheet({super.key, required this.locationId});
+  const AutoPlanSheet({super.key, required this.locationId, this.plan});
 
   final String? locationId;
+
+  /// The server call; replaceable in tests.
+  final Future<({int created, String message, int credits})> Function({
+    String? locationId,
+    required int count,
+    required int cadenceDays,
+    required bool withImages,
+    String? theme,
+  })?
+  plan;
 
   @override
   State<AutoPlanSheet> createState() => _AutoPlanSheetState();
@@ -22,6 +34,9 @@ class _AutoPlanSheetState extends State<AutoPlanSheet> {
   double _count = 4;
   double _cadence = 3;
   bool _withImages = false;
+
+  /// The goal of the posts (a key from kAiThemes); empty = a smart mix.
+  String _theme = '';
   bool _busy = false;
 
   // Shown inside the sheet: a snack bar would sit behind it and go unseen.
@@ -33,11 +48,12 @@ class _AutoPlanSheetState extends State<AutoPlanSheet> {
       _notice = null;
     });
     try {
-      final res = await GbpService.autoPlan(
+      final res = await (widget.plan ?? GbpService.autoPlan)(
         locationId: widget.locationId,
         count: _count.round(),
         cadenceDays: _cadence.round(),
         withImages: _withImages,
+        theme: _theme,
       );
       if (!mounted) return;
       Navigator.of(context).pop(
@@ -116,6 +132,17 @@ class _AutoPlanSheetState extends State<AutoPlanSheet> {
               label: '${_count.round()}',
               onChanged: _busy ? null : (v) => setState(() => _count = v),
             ),
+            DropdownButtonFormField<String>(
+              initialValue: _theme,
+              isExpanded: true,
+              decoration: waInputDecoration('Post type / goal', onWhite: false),
+              items: [
+                for (final t in kAiThemes)
+                  DropdownMenuItem(value: t.key, child: Text(t.label)),
+              ],
+              onChanged: _busy ? null : (v) => setState(() => _theme = v ?? ''),
+            ),
+            const SizedBox(height: 14),
             Text(
               'One post every ${_cadence.round()} ${_cadence.round() == 1 ? 'day' : 'days'}',
               style: GoogleFonts.plusJakartaSans(

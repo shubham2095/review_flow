@@ -14,6 +14,7 @@ import '../widgets/fade_in.dart';
 import '../widgets/health_card.dart';
 import '../widgets/health_ring.dart';
 import '../widgets/pressable.dart';
+import '../widgets/review_trends_card.dart';
 import '../widgets/star_row.dart';
 import '../widgets/state_view.dart';
 import '../widgets/text_scale.dart';
@@ -238,9 +239,9 @@ class DashboardScreenState extends State<DashboardScreen> {
   /// Connect or disconnect locations, keep one, disconnect Google. The numbers
   /// are read again when the person comes back.
   Future<void> _manageLocations() async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(builder: (_) => const GbpLocationsScreen()),
-    );
+    await Navigator.of(
+      context,
+    ).push<void>(MaterialPageRoute(builder: (_) => const GbpLocationsScreen()));
     if (mounted) _refresh();
   }
 
@@ -510,6 +511,16 @@ class _DashboardBody extends StatelessWidget {
         if (data.totalReviews > 0) ...[
           const SizedBox(height: 16),
           FadeIn(delay: 280, child: _RatingBars(data: data)),
+        ],
+        if (data.trends.hasData) ...[
+          const SizedBox(height: 16),
+          FadeIn(
+            delay: 300,
+            child: ReviewTrendsCard(
+              trends: data.trends,
+              averageRating: data.averageRating,
+            ),
+          ),
         ],
         if (connected) ...[
           const SizedBox(height: 12),

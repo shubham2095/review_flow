@@ -278,6 +278,7 @@ class GbpOverview {
     this.slotsUsed = 0,
     this.slotsConnected = 0,
     this.slotsAvailable,
+    this.trends = const ReviewTrends(),
   });
 
   factory GbpOverview.fromJson(Map<String, dynamic> j) {
@@ -320,6 +321,7 @@ class GbpOverview {
       slotsAvailable: j['slots_available'] == null
           ? null
           : asInt(j['slots_available']),
+      trends: ReviewTrends.fromJson(asMap(j['charts'])),
     );
   }
 
@@ -345,7 +347,87 @@ class GbpOverview {
   final DateTime? lastSyncedAt;
   final List<GbpReview> recentReviews;
 
+  /// Month-by-month review numbers for the charts (empty when none).
+  final ReviewTrends trends;
+
   bool get googleConnected => health.googleConnected;
+}
+
+/// The "charts" part of the overview: the last months of reviews.
+class ReviewTrends {
+  const ReviewTrends({
+    this.labels = const [],
+    this.avgRating = const [],
+    this.responseDays = const [],
+    this.counts = const [],
+    this.breakdown = const {},
+    this.avgResponseDays = 0,
+  });
+
+  factory ReviewTrends.fromJson(Map<String, dynamic> j) {
+    List<double?> nums(dynamic v) => v is List
+        ? [for (final e in v) e == null ? null : asDouble(e)]
+        : <double?>[];
+    final raw = asMap(j['breakdown']);
+    return ReviewTrends(
+      labels: [
+        if (j['trend_labels'] is List)
+          for (final l in j['trend_labels'] as List) l.toString(),
+      ],
+      avgRating: nums(j['trend_avg']),
+      responseDays: nums(j['trend_resp']),
+      counts: [
+        if (j['trend_count'] is List)
+          for (final c in j['trend_count'] as List) asInt(c),
+      ],
+      breakdown: {
+        for (final e in raw.entries)
+          asInt(e.key): [
+            if (e.value is List)
+              for (final c in e.value as List) asInt(c),
+          ],
+      },
+      avgResponseDays: asDouble(j['avg_response']),
+    );
+  }
+
+  final List<String> labels;
+  final List<double?> avgRating;
+  final List<double?> responseDays;
+  final List<int> counts;
+  final Map<int, List<int>> breakdown;
+  final double avgResponseDays;
+
+  int get totalReviews => counts.fold(0, (a, b) => a + b);
+
+  /// The tallest month, for the bar scale.
+  int get maxMonthly {
+    var best = 0;
+    for (var i = 0; i < labels.length; i++) {
+      var sum = 0;
+      for (final list in breakdown.values) {
+        if (i < list.length) sum += list[i];
+      }
+      if (sum > best) best = sum;
+    }
+    return best;
+  }
+
+  /// Worth drawing: at least one month has a review.
+  bool get hasData => labels.isNotEmpty && totalReviews > 0;
+
+  String get countsText => [
+    for (var i = 0; i < labels.length && i < counts.length; i++)
+      '${labels[i]} ${counts[i]}',
+  ].join(', ');
+
+  /// "Jan 4.5 out of 5, Feb no data" for a screen reader.
+  String describe(List<double?> values, String unit) => [
+    for (var i = 0; i < labels.length && i < values.length; i++)
+      values[i] == null
+          ? '${labels[i]} no data'
+          : '${labels[i]} ${values[i]} $unit',
+  ].join(', ');
 }
 
 class GbpSyncResult {
@@ -505,6 +587,8 @@ class InsightsData {
     required this.series,
     required this.message,
     this.locationName,
+    this.conversations = 0,
+    this.bookings = 0,
   });
 
   factory InsightsData.fromJson(Map<String, dynamic> j) {
@@ -517,6 +601,8 @@ class InsightsData {
       calls: asInt(m['CALL_CLICKS']),
       websiteClicks: asInt(m['WEBSITE_CLICKS']),
       directions: asInt(m['BUSINESS_DIRECTION_REQUESTS']),
+      conversations: asInt(m['BUSINESS_CONVERSATIONS']),
+      bookings: asInt(m['BUSINESS_BOOKINGS']),
       series: asMaps(
         j['series'],
       ).map((p) => DailyPoint(asStr(p['date']), asInt(p['value']))).toList(),
@@ -531,6 +617,8 @@ class InsightsData {
   final int calls;
   final int websiteClicks;
   final int directions;
+  final int conversations;
+  final int bookings;
   final List<DailyPoint> series;
   final String message;
   final String? locationName;
@@ -610,6 +698,7 @@ class BusinessProfile {
     required this.labels,
     required this.openingDate,
     required this.reviewUrl,
+    this.attributes = const {},
     required this.shareWhatsapp,
     required this.rating,
     required this.reviewCount,
@@ -635,6 +724,9 @@ class BusinessProfile {
       labels: strings(j['labels']),
       openingDate: asStr(j['opening_date']),
       reviewUrl: asStr(j['review_url']),
+      attributes: {
+        for (final e in asMap(j['attributes']).entries) e.key: strings(e.value),
+      },
       shareWhatsapp: asStr(share['whatsapp']),
       rating: asDouble(j['rating']),
       reviewCount: asInt(j['review_count']),
@@ -656,6 +748,9 @@ class BusinessProfile {
   final List<String> labels;
   final String openingDate;
   final String reviewUrl;
+
+  /// Highlights by group ("From the business", "Parking", ...).
+  final Map<String, List<String>> attributes;
   final String shareWhatsapp;
   final double rating;
   final int reviewCount;

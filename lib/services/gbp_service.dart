@@ -99,6 +99,11 @@ class GbpService {
     'Only this location is kept.',
   );
 
+  /// PERMANENTLY removes one location with its reviews, posts and photos. A
+  /// later sync does not bring it back. Needs an active plan.
+  static Future<String> removeLocation(String id) async =>
+      _line(await _api.delete('/gbp/locations/$id'), 'Location removed.');
+
   /// Drops the Google connection AND every location synced from it, with their
   /// reviews, posts and photos. Free.
   static Future<String> disconnectGoogle() async => _line(
@@ -261,6 +266,7 @@ class GbpService {
     required int count,
     required int cadenceDays,
     required bool withImages,
+    String? theme,
   }) async {
     final res = await _api.post(
       '/gbp/posts/auto-plan',
@@ -269,6 +275,7 @@ class GbpService {
         'count': count,
         'cadence_days': cadenceDays,
         'with_images': withImages,
+        if (theme != null && theme.isNotEmpty) 'theme': theme,
       },
       timeout: const Duration(seconds: 240),
     );
@@ -281,23 +288,50 @@ class GbpService {
 
   // ---- Insights, audit, optimize, assistant ----
 
+  /// The period of an insights call: a custom range (both days, a single day
+  /// is start == end) or the last [days] days.
+  static String insightsPeriodQuery({
+    required int days,
+    DateTime? start,
+    DateTime? end,
+    String? locationId,
+  }) {
+    String day(DateTime d) =>
+        '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+    final period = start != null && end != null
+        ? 'start=${day(start)}&end=${day(end)}'
+        : 'days=$days';
+    return '$period${locationId == null ? '' : '&location=$locationId'}';
+  }
+
   static Future<InsightsData> insights({
     required int days,
+    DateTime? start,
+    DateTime? end,
     String? locationId,
   }) async {
-    final res = await _api.get(
-      '/gbp/insights?days=$days${locationId == null ? '' : '&location=$locationId'}',
+    final q = insightsPeriodQuery(
+      days: days,
+      start: start,
+      end: end,
+      locationId: locationId,
     );
-    return InsightsData.fromJson(res);
+    return InsightsData.fromJson(await _api.get('/gbp/insights?$q'));
   }
 
   static Future<List<int>> insightsCsv({
     required int days,
+    DateTime? start,
+    DateTime? end,
     String? locationId,
   }) {
-    return _api.getBytes(
-      '/gbp/insights/export?days=$days${locationId == null ? '' : '&location=$locationId'}',
+    final q = insightsPeriodQuery(
+      days: days,
+      start: start,
+      end: end,
+      locationId: locationId,
     );
+    return _api.getBytes('/gbp/insights/export?$q');
   }
 
   static Future<GbpHealth> health() async =>
@@ -322,6 +356,55 @@ class GbpService {
   }
 
   // ---- Business profile ----
+
+  /// The profile plus whether Google is connected and the highlight groups the
+  /// server offers on the More tab.
+  static Future<
+    ({BusinessProfile profile, bool connected, List<String> groups})
+  >
+  profileFull({String? locationId}) async {
+    final res = await _api.get('/gbp/profile${_locationQuery(locationId)}');
+    return (
+      profile: BusinessProfile.fromJson(asMap(res['profile'])),
+      connected: res['connected'] == true,
+      groups: [
+        for (final g
+            in res['attribute_groups'] is List
+                ? res['attribute_groups'] as List
+                : const [])
+          g.toString(),
+      ],
+    );
+  }
+
+  /// AI regenerates description, highlights, keywords and service area. It
+  /// REPLACES what was there. [changed] names the parts that were rewritten.
+  static Future<
+    ({
+      BusinessProfile profile,
+      List<String> changed,
+      bool syncedToGoogle,
+      String message,
+      int credits,
+    })
+  >
+  autoSetupProfile({String? locationId}) async {
+    final res = await _api.post(
+      '/gbp/profile/auto-setup${_locationQuery(locationId)}',
+      timeout: kAiTimeout,
+    );
+    return (
+      profile: BusinessProfile.fromJson(asMap(res['profile'])),
+      changed: [
+        for (final c
+            in res['changed'] is List ? res['changed'] as List : const [])
+          c.toString(),
+      ],
+      syncedToGoogle: res['synced_to_google'] == true,
+      message: asStr(res['message']),
+      credits: asInt(res['credits']),
+    );
+  }
 
   static Future<BusinessProfile> profile({String? locationId}) async {
     final res = await _api.get('/gbp/profile${_locationQuery(locationId)}');
@@ -412,7 +495,14 @@ class GbpService {
   }
 
   /// Uploads an image and returns its public https URL (what posts and photos need).
-  static Future<String> uploadImage(List<int> bytes, String filename) async {
+  static Future<String> uploadImage(List<int> bytes, String filename) async =>
+      (await uploadImageFile(bytes, filename)).url;
+
+  /// Same upload, with the server's storage path too (the brand kit keeps it).
+  static Future<({String url, String path})> uploadImageFile(
+    List<int> bytes,
+    String filename,
+  ) async {
     final res = await _api.upload(
       '/gbp/upload',
       field: 'file',
@@ -423,6 +513,6 @@ class GbpService {
     if (url.isEmpty) {
       throw ApiException('Image upload failed. Please try again.');
     }
-    return url;
+    return (url: url, path: asStr(res['path']));
   }
 }

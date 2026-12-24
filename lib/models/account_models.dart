@@ -9,6 +9,7 @@ class AutomationSettings {
     required this.replyTone,
     required this.postFrequencyDays,
     required this.postQueueTarget,
+    this.postsPerWeek = 2,
     this.lastRunAt,
   });
 
@@ -21,6 +22,12 @@ class AutomationSettings {
         replyTone: asStr(j['reply_tone']),
         postFrequencyDays: asInt(j['post_frequency_days']).clamp(1, 30),
         postQueueTarget: asInt(j['post_queue_target']).clamp(1, 12),
+        postsPerWeek: j['posts_per_week'] == null
+            ? (7 / asInt(j['post_frequency_days']).clamp(1, 30)).round().clamp(
+                1,
+                14,
+              )
+            : asInt(j['posts_per_week']).clamp(1, 14),
         lastRunAt: asDate(j['last_run_at']),
       );
 
@@ -31,7 +38,44 @@ class AutomationSettings {
   final String replyTone;
   final int postFrequencyDays;
   final int postQueueTarget;
+
+  /// How many AI posts the content plan schedules each week (1 to 14).
+  final int postsPerWeek;
   final DateTime? lastRunAt;
+}
+
+/// The brand kit used for AI post images: logo, colours and contact details.
+class AutomationBrand {
+  const AutomationBrand({
+    this.logoUrl = '',
+    this.logoPath = '',
+    this.primaryColor = '',
+    this.secondaryColor = '',
+    this.tagline = '',
+    this.phone = '',
+    this.email = '',
+    this.website = '',
+  });
+
+  factory AutomationBrand.fromJson(Map<String, dynamic> j) => AutomationBrand(
+    logoUrl: asStr(j['logo_url']),
+    logoPath: asStr(j['logo_path']),
+    primaryColor: asStr(j['primary_color']),
+    secondaryColor: asStr(j['secondary_color']),
+    tagline: asStr(j['tagline']),
+    phone: asStr(j['phone']),
+    email: asStr(j['email']),
+    website: asStr(j['website']),
+  );
+
+  final String logoUrl;
+  final String logoPath;
+  final String primaryColor;
+  final String secondaryColor;
+  final String tagline;
+  final String phone;
+  final String email;
+  final String website;
 }
 
 class AutomationData {
@@ -42,6 +86,7 @@ class AutomationData {
     required this.reviewUrl,
     required this.assistUrl,
     required this.assistUrlPreview,
+    this.brand = const AutomationBrand(),
   });
 
   factory AutomationData.fromJson(Map<String, dynamic> j) => AutomationData(
@@ -51,8 +96,10 @@ class AutomationData {
     reviewUrl: asStr(j['review_url']),
     assistUrl: asStr(j['assist_url']),
     assistUrlPreview: asStr(j['assist_url_preview']),
+    brand: AutomationBrand.fromJson(asMap(j['brand'])),
   );
 
+  final AutomationBrand brand;
   final AutomationSettings settings;
   final String business;
   final bool hasLocation;
@@ -63,6 +110,14 @@ class AutomationData {
 
   /// Always available when the business has a review link, even if assist is off.
   final String assistUrlPreview;
+}
+
+/// The answer to "Run now": the fresh settings and the line to show.
+class AutomationRun {
+  const AutomationRun({required this.data, required this.message});
+
+  final AutomationData data;
+  final String message;
 }
 
 class SubscriptionInfo {

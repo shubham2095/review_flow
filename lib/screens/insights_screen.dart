@@ -12,18 +12,53 @@ import '../services/gbp_service.dart';
 import '../services/location_store.dart';
 import '../theme/brand.dart';
 import '../widgets/count_up.dart';
+import '../widgets/date_format.dart';
 import '../widgets/fade_in.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/state_view.dart';
 import '../widgets/text_scale.dart';
 import 'pages.dart';
 
+/// "last 30 days", or the chosen days (one day, or from-to).
+String insightsPeriodLabel(int days, DateTimeRange? range) {
+  if (range == null) return 'last $days days';
+  final a = range.start;
+  final b = range.end;
+  if (a.year == b.year && a.month == b.month && a.day == b.day) {
+    return fmtDate(a);
+  }
+  return '${fmtDate(a)} to ${fmtDate(b)}';
+}
+
 /// Google performance for the selected location: views, calls, website
 /// clicks and direction requests, with a daily trend and CSV export.
 class InsightsScreen extends StatefulWidget {
-  const InsightsScreen({super.key, required this.onNavigate});
+  const InsightsScreen({
+    super.key,
+    required this.onNavigate,
+    this.load,
+    this.export,
+    this.pickRange,
+  });
 
   final ValueChanged<int> onNavigate;
+
+  /// Test hooks: the server calls and the date range picker.
+  final Future<InsightsData> Function(
+    int days,
+    DateTime? start,
+    DateTime? end,
+    String? locationId,
+  )?
+  load;
+  final Future<void> Function(
+    int days,
+    DateTime? start,
+    DateTime? end,
+    String? locationId,
+  )?
+  export;
+  final Future<DateTimeRange?> Function(DateTimeRange? current)? pickRange;
 
   @override
   State<InsightsScreen> createState() => _InsightsScreenState();
@@ -32,6 +67,9 @@ class InsightsScreen extends StatefulWidget {
 class _InsightsScreenState extends State<InsightsScreen> {
   InsightsData? _data;
   int _days = 30;
+
+  /// A chosen period (from-to, both days included); null = the last [_days].
+  DateTimeRange? _range;
   bool _loading = true;
   bool _exporting = false;
   bool _reloading = false;
@@ -63,10 +101,15 @@ class _InsightsScreenState extends State<InsightsScreen> {
       });
     }
     try {
-      final data = await GbpService.insights(
-        days: _days,
-        locationId: LocationStore.selectedId.value,
-      );
+      final loc = LocationStore.selectedId.value;
+      final data = widget.load != null
+          ? await widget.load!(_days, _range?.start, _range?.end, loc)
+          : await GbpService.insights(
+              days: _days,
+              start: _range?.start,
+              end: _range?.end,
+              locationId: loc,
+            );
       if (!mounted) return;
       setState(() {
         _data = data;
@@ -93,27 +136,67 @@ class _InsightsScreenState extends State<InsightsScreen> {
   }
 
   void _setDays(int days) {
-    if (days == _days) return;
+    if (days == _days && _range == null) return;
     HapticFeedback.selectionClick();
-    setState(() => _days = days);
+    setState(() {
+      _days = days;
+      _range = null;
+    });
     _load();
   }
+
+  /// Google's numbers lag a day or two, so the picker offers up to today but
+  /// starts on the last full days.
+  Future<void> _chooseRange() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final picked = widget.pickRange != null
+        ? await widget.pickRange!(_range)
+        : await showDateRangePicker(
+            context: context,
+            firstDate: today.subtract(const Duration(days: 540)),
+            lastDate: today,
+            initialDateRange:
+                _range ??
+                DateTimeRange(
+                  start: today.subtract(const Duration(days: 8)),
+                  end: today.subtract(const Duration(days: 2)),
+                ),
+            helpText: 'Choose the days to look at',
+          );
+    if (picked == null || !mounted) return;
+    HapticFeedback.selectionClick();
+    setState(() => _range = picked);
+    _load();
+  }
+
+  /// "last 30 days", or the chosen days.
+  String get _period => insightsPeriodLabel(_days, _range);
 
   Future<void> _export() async {
     if (_exporting) return;
     setState(() => _exporting = true);
     try {
+      final loc = LocationStore.selectedId.value;
+      if (widget.export != null) {
+        await widget.export!(_days, _range?.start, _range?.end, loc);
+        return;
+      }
       final bytes = await GbpService.insightsCsv(
         days: _days,
-        locationId: LocationStore.selectedId.value,
+        start: _range?.start,
+        end: _range?.end,
+        locationId: loc,
       );
       final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/eydia_insights_${_days}d.csv');
+      final file = File(
+        '${dir.path}/eydia_insights_${_range == null ? '${_days}d' : 'custom'}.csv',
+      );
       await file.writeAsBytes(bytes);
       await SharePlus.instance.share(
         ShareParams(
           files: [XFile(file.path, mimeType: 'text/csv')],
-          subject: 'Eydia insights, last $_days days',
+          subject: 'Eydia insights, $_period',
         ),
       );
     } catch (e) {
@@ -154,10 +237,13 @@ class _InsightsScreenState extends State<InsightsScreen> {
                               ButtonSegment(value: 7, label: Text('7 days')),
                               ButtonSegment(value: 30, label: Text('30 days')),
                               ButtonSegment(value: 90, label: Text('90 days')),
+                              ButtonSegment(value: 0, label: Text('Custom')),
                             ],
-                            selected: {_days},
+                            selected: {_range == null ? _days : 0},
                             showSelectedIcon: false,
-                            onSelectionChanged: (s) => _setDays(s.first),
+                            onSelectionChanged: (s) => s.first == 0
+                                ? _chooseRange()
+                                : _setDays(s.first),
                             style: SegmentedButton.styleFrom(
                               backgroundColor: Colors.white,
                               selectedBackgroundColor: brand.withValues(
@@ -172,6 +258,34 @@ class _InsightsScreenState extends State<InsightsScreen> {
                               ),
                             ),
                           ),
+                          if (_range != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.date_range_rounded,
+                                    size: 16,
+                                    color: brand,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      _period,
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 13,
+                                        color: ink,
+                                      ),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: _chooseRange,
+                                    child: const Text('Change'),
+                                  ),
+                                ],
+                              ),
+                            ),
                           const SizedBox(height: 16),
                           if (_error != null && data == null)
                             StateView.error(
@@ -216,7 +330,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                                 ),
                               ),
                             FadeIn(
-                              child: _ActionsHero(data: data, days: _days),
+                              child: _ActionsHero(data: data, period: _period),
                             ),
                             const SizedBox(height: 14),
                             FadeIn(delay: 60, child: _Metrics(data: data)),
@@ -280,6 +394,8 @@ class _Metrics extends StatelessWidget {
       (Icons.call_rounded, 'Calls', data.calls, good),
       (Icons.language_rounded, 'Website clicks', data.websiteClicks, brandDeep),
       (Icons.directions_rounded, 'Directions', data.directions, warn),
+      (Icons.chat_rounded, 'Messages', data.conversations, brandDeep),
+      (Icons.event_available_rounded, 'Bookings', data.bookings, good),
     ];
     return GridView.count(
       crossAxisCount: 2,
@@ -624,10 +740,10 @@ class _BarPainter extends CustomPainter {
 
 /// What customers did after finding you: one total, split by action type.
 class _ActionsHero extends StatelessWidget {
-  const _ActionsHero({required this.data, required this.days});
+  const _ActionsHero({required this.data, required this.period});
 
   final InsightsData data;
-  final int days;
+  final String period;
 
   @override
   Widget build(BuildContext context) {
@@ -659,7 +775,7 @@ class _ActionsHero extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Customer actions, last $days days',
+            'Customer actions, $period',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: GoogleFonts.plusJakartaSans(

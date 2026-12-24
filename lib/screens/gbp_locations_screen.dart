@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import 'package:url_launcher/url_launcher.dart';
+
 import '../models/gbp_models.dart';
 import '../services/access_problem.dart';
 import '../services/api_service.dart';
@@ -23,12 +25,19 @@ class LocationActions {
     this.disconnect = GbpService.disconnectLocation,
     this.keepOnly = GbpService.keepOnlyLocation,
     this.disconnectGoogle = GbpService.disconnectGoogle,
+    this.remove = GbpService.removeLocation,
+    this.openUrl = _launch,
   });
+
+  static Future<bool> _launch(Uri uri) =>
+      launchUrl(uri, mode: LaunchMode.externalApplication);
 
   final Future<String> Function(String id) connect;
   final Future<String> Function(String id) disconnect;
   final Future<String> Function(String id) keepOnly;
   final Future<String> Function() disconnectGoogle;
+  final Future<String> Function(String id) remove;
+  final Future<bool> Function(Uri uri) openUrl;
 }
 
 /// Manage locations: which of the account's Google locations hold one of the
@@ -58,6 +67,7 @@ class _GbpLocationsScreenState extends State<GbpLocationsScreen> {
 
   /// The location being changed (or 'google'): everything else waits.
   String? _busy;
+  String _query = '';
 
   @override
   void initState() {
@@ -153,6 +163,47 @@ class _GbpLocationsScreenState extends State<GbpLocationsScreen> {
     await _run(l.id, () => widget.actions.keepOnly(l.id));
   }
 
+  /// One location, for good: it and its reviews, posts and photos.
+  Future<void> _remove(GbpLocation l) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Remove ${l.name}?'),
+        content: const Text(
+          'This permanently removes the location from Eydia with its reviews, '
+          'posts and photos. A later sync will not bring it back. Your '
+          'listing on Google is not touched. This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: bad),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await _run(l.id, () => widget.actions.remove(l.id));
+  }
+
+  /// The live listing: a Google search for the name and address finds it.
+  Future<void> _viewOnGoogle(GbpLocation l) async {
+    final q = [l.name, l.address].where((e) => e.isNotEmpty).join(', ');
+    final uri = Uri.https('www.google.com', '/search', {'q': q});
+    try {
+      if (!await widget.actions.openUrl(uri)) {
+        _toast('No app found to open this.');
+      }
+    } catch (_) {
+      _toast('No app found to open this.');
+    }
+  }
+
   Future<void> _disconnectGoogle() async {
     final ok = await _confirmTyped(
       title: 'Disconnect Google?',
@@ -242,9 +293,11 @@ class _GbpLocationsScreenState extends State<GbpLocationsScreen> {
       );
     }
 
-    final connected = data.locations;
-    final others = data.hiddenLocations;
-    final total = connected.length + others.length;
+    final q = _query.trim().toLowerCase();
+    bool match(GbpLocation l) => q.isEmpty || l.name.toLowerCase().contains(q);
+    final total = data.locations.length + data.hiddenLocations.length;
+    final connected = data.locations.where(match).toList();
+    final others = data.hiddenLocations.where(match).toList();
     final full = slotsFull(data);
 
     return RefreshIndicator(
@@ -258,6 +311,27 @@ class _GbpLocationsScreenState extends State<GbpLocationsScreen> {
             data: data,
             onMore: (full && planPurchaseLinkAllowed) ? _moreOnWeb : null,
           ),
+          if (total > 5)
+            Padding(
+              padding: const EdgeInsets.only(top: 14),
+              child: TextField(
+                onChanged: (v) => setState(() => _query = v),
+                textInputAction: TextInputAction.search,
+                decoration: waInputDecoration(
+                  'Search locations',
+                  onWhite: true,
+                ).copyWith(prefixIcon: const Icon(Icons.search_rounded)),
+              ),
+            ),
+          if (q.isNotEmpty && connected.isEmpty && others.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 24),
+              child: Text(
+                'No locations match "$_query".',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.plusJakartaSans(color: muted),
+              ),
+            ),
           if (total == 0)
             const Padding(
               padding: EdgeInsets.only(top: 24),
@@ -279,6 +353,8 @@ class _GbpLocationsScreenState extends State<GbpLocationsScreen> {
                 connected: true,
                 onDisconnect: () => _disconnect(l),
                 onKeepOnly: total > 1 ? () => _keepOnly(l, total - 1) : null,
+                onRemove: () => _remove(l),
+                onViewGoogle: () => _viewOnGoogle(l),
               ),
           ],
           if (others.isNotEmpty) ...[
@@ -291,6 +367,8 @@ class _GbpLocationsScreenState extends State<GbpLocationsScreen> {
                 connected: false,
                 blockedReason: connectBlockedReason(l, data),
                 onConnect: () => _connect(l),
+                onRemove: () => _remove(l),
+                onViewGoogle: () => _viewOnGoogle(l),
               ),
           ],
           const SizedBox(height: 28),
@@ -418,6 +496,8 @@ class _LocationTile extends StatelessWidget {
     this.onConnect,
     this.onDisconnect,
     this.onKeepOnly,
+    this.onRemove,
+    this.onViewGoogle,
   });
 
   final GbpLocation location;
@@ -430,6 +510,8 @@ class _LocationTile extends StatelessWidget {
   final VoidCallback? onConnect;
   final VoidCallback? onDisconnect;
   final VoidCallback? onKeepOnly;
+  final VoidCallback? onRemove;
+  final VoidCallback? onViewGoogle;
 
   @override
   Widget build(BuildContext context) {
@@ -457,16 +539,38 @@ class _LocationTile extends StatelessWidget {
                   ),
                 ),
               ),
-              if (connected && onKeepOnly != null)
+              if (onKeepOnly != null ||
+                  onRemove != null ||
+                  onViewGoogle != null)
                 PopupMenuButton<String>(
                   tooltip: 'More for ${l.name}',
                   enabled: !disabled,
-                  onSelected: (_) => onKeepOnly!(),
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(
-                      value: 'only',
-                      child: Text('Keep only this location'),
-                    ),
+                  onSelected: (v) {
+                    switch (v) {
+                      case 'only':
+                        onKeepOnly?.call();
+                      case 'remove':
+                        onRemove?.call();
+                      case 'google':
+                        onViewGoogle?.call();
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    if (onViewGoogle != null)
+                      const PopupMenuItem(
+                        value: 'google',
+                        child: Text('View on Google'),
+                      ),
+                    if (connected && onKeepOnly != null)
+                      const PopupMenuItem(
+                        value: 'only',
+                        child: Text('Keep only this location'),
+                      ),
+                    if (onRemove != null)
+                      const PopupMenuItem(
+                        value: 'remove',
+                        child: Text('Remove permanently'),
+                      ),
                   ],
                 ),
             ],

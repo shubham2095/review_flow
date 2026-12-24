@@ -1,18 +1,17 @@
-import 'dart:io';
-import 'dart:ui' as ui;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../models/account_models.dart';
 import '../services/account_service.dart';
 import '../services/api_service.dart';
+import '../services/location_store.dart';
+import '../services/qr_share.dart';
 import '../theme/brand.dart';
 import '../widgets/date_format.dart';
+import '../widgets/brand_kit_card.dart';
 import '../widgets/fade_in.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/state_view.dart';
@@ -35,10 +34,43 @@ const _toneExamples = {
   'Short and polite': 'Thank you for your review. We hope to see you again.',
 };
 
+/// How many of the four automations are switched on.
+int automationsOn(AutomationSettings s) => [
+  s.autoReviewReplies,
+  s.autoPosts,
+  s.autoPhotos,
+  s.qrReviewAssist,
+].where((v) => v).length;
+
+/// "Run now" works on replies, posts and photos, and needs a location. The QR
+/// page alone has nothing to run.
+bool canRunNow(AutomationSettings s, bool hasLocation) =>
+    hasLocation && (s.autoReviewReplies || s.autoPosts || s.autoPhotos);
+
 /// ON/OFF switches for the AI features, the posting rhythm and the QR page that
 /// helps customers write a review.
 class AutomationScreen extends StatefulWidget {
-  const AutomationScreen({super.key});
+  const AutomationScreen({
+    super.key,
+    this.load,
+    this.save,
+    this.runNow,
+    this.pickLogo,
+    this.uploadLogo,
+  });
+
+  /// Replace the server calls and the photo picker (tests). Each one gets the
+  /// location being looked at, or null for the main one.
+  final Future<AutomationData> Function(String? locationId)? load;
+  final Future<AutomationData> Function(
+    Map<String, dynamic> body,
+    String? locationId,
+  )?
+  save;
+  final Future<AutomationRun> Function(String? locationId)? runNow;
+  final Future<PickedLogo?> Function()? pickLogo;
+  final Future<({String url, String path})> Function(PickedLogo logo)?
+  uploadLogo;
 
   @override
   State<AutomationScreen> createState() => _AutomationScreenState();
@@ -48,8 +80,9 @@ class _AutomationScreenState extends State<AutomationScreen> {
   AutomationData? _data;
   bool _loading = true;
   String? _error;
-  double _frequency = 3;
+  double _perWeek = 2;
   double _queue = 4;
+  bool _running = false;
 
   /// Settings being saved, by key. Each switch locks only itself while it saves.
   final Set<String> _busyKeys = {};
@@ -57,21 +90,41 @@ class _AutomationScreenState extends State<AutomationScreen> {
   /// What the person just chose, shown at once while the server confirms.
   final Map<String, dynamic> _local = {};
 
+  String? get _location => LocationStore.selectedId.value;
+
   @override
   void initState() {
     super.initState();
+    LocationStore.selectedId.addListener(_onLocationChanged);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    LocationStore.selectedId.removeListener(_onLocationChanged);
+    super.dispose();
+  }
+
+  /// Every location keeps its own switches and brand kit, so a different
+  /// location means different settings.
+  void _onLocationChanged() {
+    if (!mounted) return;
+    setState(() {
+      _loading = true;
+      _local.clear();
+    });
     _load();
   }
 
   void _apply(AutomationData data) {
     _data = data;
-    _frequency = data.settings.postFrequencyDays.toDouble();
+    _perWeek = data.settings.postsPerWeek.toDouble();
     _queue = data.settings.postQueueTarget.toDouble();
   }
 
   Future<void> _load() async {
     try {
-      final data = await AccountService.automation();
+      final data = await (widget.load ?? _serverLoad)(_location);
       if (!mounted) return;
       setState(() {
         _apply(data);
@@ -83,6 +136,14 @@ class _AutomationScreenState extends State<AutomationScreen> {
       if (mounted) setState(() => _loading = false);
     }
   }
+
+  static Future<AutomationData> _serverLoad(String? loc) =>
+      AccountService.automation(locationId: loc);
+
+  static Future<AutomationData> _serverSave(
+    Map<String, dynamic> body,
+    String? loc,
+  ) => AccountService.updateAutomation(body, locationId: loc);
 
   void _message(String text) {
     if (!mounted) return;
@@ -107,7 +168,7 @@ class _AutomationScreenState extends State<AutomationScreen> {
       _busyKeys.add(key);
     });
     try {
-      final data = await AccountService.updateAutomation({key: value});
+      final data = await (widget.save ?? _serverSave)({key: value}, _location);
       if (!mounted) return;
       setState(() {
         _local.remove(key);
@@ -123,13 +184,104 @@ class _AutomationScreenState extends State<AutomationScreen> {
       final d = _data;
       if (d != null) {
         setState(() {
-          _frequency = d.settings.postFrequencyDays.toDouble();
+          _perWeek = d.settings.postsPerWeek.toDouble();
           _queue = d.settings.postQueueTarget.toDouble();
         });
       }
     } finally {
       if (mounted) setState(() => _busyKeys.remove(key));
     }
+  }
+
+  /// Saves the brand kit fields. True when the server kept them.
+  Future<bool> _saveBrand(Map<String, String> fields) async {
+    try {
+      final data = await (widget.save ?? _serverSave)({
+        'brand': fields,
+      }, _location);
+      if (!mounted) return false;
+      setState(() => _apply(data));
+      return true;
+    } catch (e) {
+      if (mounted) _message(friendlyException(e).message);
+      return false;
+    }
+  }
+
+  /// Runs what is switched on right now, instead of waiting for the server's
+  /// hourly run. Replies are published, so it asks first.
+  Future<void> _runNow() async {
+    if (_running) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Run automation now?'),
+        content: const Text(
+          'The AI works through everything that is switched on: it replies to '
+          'new reviews, and schedules posts and photos. Replies are public. '
+          'It can take up to a minute.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Run now'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _running = true);
+    try {
+      final run = await (widget.runNow ?? _serverRun)(_location);
+      if (!mounted) return;
+      setState(() => _apply(run.data));
+      HapticFeedback.mediumImpact();
+      _message(run.message);
+    } catch (e) {
+      if (mounted) _message(friendlyException(e).message);
+    } finally {
+      if (mounted) setState(() => _running = false);
+    }
+  }
+
+  static Future<AutomationRun> _serverRun(String? loc) =>
+      AccountService.runAutomationNow(locationId: loc);
+
+  /// A tone that is not in the list, written by the person.
+  Future<void> _ownTone() async {
+    final c = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Write your own tone'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          maxLength: 120,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(
+            hintText: 'warm, friendly and professional',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, c.text.trim()),
+            child: const Text('Use this tone'),
+          ),
+        ],
+      ),
+    );
+    // The dialog is still fading out, so the controller is left to the GC.
+    if (text == null || text.isEmpty || !mounted) return;
+    await _save('reply_tone', text, done: 'Reply tone: $text');
   }
 
   /// Turning on anything that publishes to Google by itself deserves a second look.
@@ -205,37 +357,73 @@ class _AutomationScreenState extends State<AutomationScreen> {
             gradient: const LinearGradient(colors: [royalIndigo, royalViolet]),
             borderRadius: BorderRadius.circular(22),
           ),
-          child: Row(
+          child: Column(
             children: [
-              const Icon(Icons.bolt_rounded, color: royalGold, size: 30),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      data.business.isEmpty ? 'Your business' : data.business,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: GoogleFonts.plusJakartaSans(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 16,
-                      ),
+              Row(
+                children: [
+                  const Icon(Icons.bolt_rounded, color: royalGold, size: 30),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          data.business.isEmpty
+                              ? 'Your business'
+                              : data.business,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.plusJakartaSans(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 16,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${automationsOn(s)} of 4 automations on',
+                          style: GoogleFonts.plusJakartaSans(
+                            color: Colors.white,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          s.lastRunAt == null
+                              ? 'Automation has not run yet'
+                              : 'Last run ${fmtDateTime(s.lastRunAt!)}',
+                          style: GoogleFonts.plusJakartaSans(
+                            color: Colors.white70,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      s.lastRunAt == null
-                          ? 'Automation has not run yet'
-                          : 'Last run ${fmtDateTime(s.lastRunAt!)}',
-                      style: GoogleFonts.plusJakartaSans(
-                        color: Colors.white70,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
+              if (canRunNow(s, data.hasLocation)) ...[
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: _running ? null : _runNow,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: royalIndigo,
+                      minimumSize: const Size.fromHeight(46),
+                    ),
+                    icon: _running
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.bolt_rounded, size: 18),
+                    label: Text(_running ? 'Running...' : 'Run now'),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -361,6 +549,11 @@ class _AutomationScreenState extends State<AutomationScreen> {
                         ? null
                         : (_) => _save('reply_tone', t, done: 'Reply tone: $t'),
                   ),
+                ActionChip(
+                  avatar: const Icon(Icons.edit_rounded, size: 16),
+                  label: const Text('Write your own'),
+                  onPressed: _busyKeys.contains('reply_tone') ? null : _ownTone,
+                ),
               ],
             ),
             if (example != null) ...[
@@ -399,22 +592,22 @@ class _AutomationScreenState extends State<AutomationScreen> {
             ],
             const SizedBox(height: 18),
             Text(
-              'Post one every ${_frequency.round()} ${_frequency.round() == 1 ? 'day' : 'days'}',
+              'Make ${_perWeek.round()} ${_perWeek.round() == 1 ? 'post' : 'posts'} a week',
               style: GoogleFonts.plusJakartaSans(
                 fontWeight: FontWeight.w700,
                 color: ink,
               ),
             ),
             Slider(
-              value: _frequency,
+              value: _perWeek,
               min: 1,
-              max: 30,
-              divisions: 29,
-              label: '${_frequency.round()}',
-              onChanged: _busyKeys.contains('post_frequency_days')
+              max: 14,
+              divisions: 13,
+              label: '${_perWeek.round()}',
+              onChanged: _busyKeys.contains('posts_per_week')
                   ? null
-                  : (v) => setState(() => _frequency = v),
-              onChangeEnd: (v) => _save('post_frequency_days', v.round()),
+                  : (v) => setState(() => _perWeek = v),
+              onChangeEnd: (v) => _save('posts_per_week', v.round()),
             ),
             Text(
               'Keep ${_queue.round()} ${_queue.round() == 1 ? 'post' : 'posts'} ready in the queue',
@@ -436,6 +629,15 @@ class _AutomationScreenState extends State<AutomationScreen> {
             ),
           ],
         ),
+      ),
+      const SizedBox(height: 14),
+      BrandKitCard(
+        // A new location (or a fresh save) brings a fresh form.
+        key: ValueKey('${_location ?? 'main'}-${data.brand.logoUrl}'),
+        brand: data.brand,
+        onSave: _saveBrand,
+        pickLogo: widget.pickLogo,
+        uploadLogo: widget.uploadLogo,
       ),
       const SizedBox(height: 14),
       _QrCard(data: data, onMessage: _message),
@@ -521,43 +723,7 @@ class _QrCardState extends State<_QrCard> {
     if (_preparing) return;
     setState(() => _preparing = true);
     try {
-      const size = 1024.0;
-      const margin = 96.0;
-      final recorder = ui.PictureRecorder();
-      final canvas = Canvas(recorder);
-      canvas.drawRect(
-        const Rect.fromLTWH(0, 0, size, size),
-        Paint()..color = Colors.white,
-      );
-      canvas.translate(margin, margin);
-      QrPainter(
-        data: url,
-        version: QrVersions.auto,
-        gapless: true,
-        eyeStyle: const QrEyeStyle(
-          eyeShape: QrEyeShape.square,
-          color: Colors.black,
-        ),
-        dataModuleStyle: const QrDataModuleStyle(
-          dataModuleShape: QrDataModuleShape.square,
-          color: Colors.black,
-        ),
-      ).paint(canvas, const Size(size - 2 * margin, size - 2 * margin));
-      final image = await recorder.endRecording().toImage(
-        size.toInt(),
-        size.toInt(),
-      );
-      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      if (bytes == null) throw Exception('no image');
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/eydia_review_qr.png');
-      await file.writeAsBytes(bytes.buffer.asUint8List());
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [XFile(file.path, mimeType: 'image/png')],
-          text: 'Scan to leave us a Google review',
-        ),
-      );
+      await shareQrImage(url);
     } catch (_) {
       widget.onMessage('Could not prepare the QR image. Please try again.');
     } finally {

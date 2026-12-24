@@ -12,13 +12,36 @@ class AccountService {
 
   // ---- Automation ----
 
-  static Future<AutomationData> automation() async =>
-      AutomationData.fromJson(await _api.get('/gbp/automation'));
+  /// Each location has its own settings and brand kit. A null location lets
+  /// the server use the main one.
+  static Future<AutomationData> automation({String? locationId}) async =>
+      AutomationData.fromJson(
+        await _api.get('/gbp/automation${_loc(locationId)}'),
+      );
 
   static Future<AutomationData> updateAutomation(
-    Map<String, dynamic> body,
-  ) async =>
-      AutomationData.fromJson(await _api.put('/gbp/automation', body: body));
+    Map<String, dynamic> body, {
+    String? locationId,
+  }) async => AutomationData.fromJson(
+    await _api.put('/gbp/automation${_loc(locationId)}', body: body),
+  );
+
+  /// Runs the automations that are on right now instead of waiting for the
+  /// server's hourly run. The AI works for a while, hence the long wait.
+  static Future<AutomationRun> runAutomationNow({String? locationId}) async {
+    final res = await _api.post(
+      '/gbp/automation/run${_loc(locationId)}',
+      timeout: kAiTimeout,
+    );
+    final message = asStr(res['message']);
+    return AutomationRun(
+      data: AutomationData.fromJson(res),
+      message: message.isEmpty ? 'Automation ran.' : message,
+    );
+  }
+
+  static String _loc(String? id) =>
+      id == null || id.isEmpty ? '' : '?location=$id';
 
   // ---- Billing (payment itself happens on the web) ----
 
