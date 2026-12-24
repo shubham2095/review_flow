@@ -1,6 +1,69 @@
-# Eydia: Play Store release (2.1.0 versionCode 5, update 2.2.0 versionCode 6)
+# Eydia: Play Store release (2.1.0 versionCode 5, 2.2.0 versionCode 6, update 2.3.0 versionCode 7)
 
 ---------------------------------------------------------------------------
+
+## 00. Update 2.3.0 (7): web parity (WhatsApp, Google Business Profile, Super admin, Billing, Support)
+
+`pubspec.yaml`: `version: 2.3.0+7`. Neeche ke sections purane hain; steps wahi, bas version naya.
+
+**Naya kya hai (short):**
+- WhatsApp: voice message bhejna aur sunna, location bhejna, inbox mein agent filter / pin / message info / chat report CSV, contacts ke tags aur CSV import, campaign audience tags se, bulk send file se, campaign reports CSV, account health card, template buttons (10 tak), hot leads ka reason, black list ka naam.
+- Google Business Profile: Brand Kit, AI auto-setup, review link ka share aur QR, AI Studio se Google par post ya photo (abhi ya schedule), Insights ka custom range, review trends, location slots manage karna.
+- Billing: kisi bhi payment par tap karke receipt dekhna aur PDF ki tarah share karna, credits ka kharcha aur poori activity.
+- Support: search, status filter, load more, ticket par priority.
+- Super admin: company ka plan duration, location limit, Lead Automation switch, website details, AI provider balance, Our Clients / Our Work, BDM team, API keys, AI insights.
+
+**Release notes (2.3.0), 500 akshar ke andar:**
+```
+New: WhatsApp voice messages, send your location, tags and CSV import for contacts, campaigns by tag, bulk send from a file, campaign reports and account health.
+New: Google Business Profile brand kit, AI auto-setup, review QR, publish AI images to Google, custom insights range and review trends.
+New: open any billing receipt and share it as a PDF; see what each AI action costs.
+Support: search, filters and priority on tickets.
+Many fixes and smoother screens on small phones.
+```
+
+**Nayi permissions (merged manifest, code se dekha, build se nahi):** `INTERNET`, `POST_NOTIFICATIONS`, **`RECORD_AUDIO`** (naya, mic button dabane par hi poochta hai), **`ACCESS_FINE_LOCATION` aur `ACCESS_COARSE_LOCATION`** (naya, sirf "Use my current location" dabane par), plus plugins ki: `WAKE_LOCK`, `ACCESS_NETWORK_STATE`, `USE_BIOMETRIC`, `USE_FINGERPRINT`, `com.google.android.c2dm.permission.RECEIVE`. Mic aur GPS ke `uses-feature` `required=false` hain, to bina mic/GPS wale phone par bhi install hoga. **Nahi aani chahiye:** `AD_ID`, `READ_MEDIA_*`, `READ/WRITE_EXTERNAL_STORAGE`, `CAMERA` (photo/file system picker se aati hai). Build ke baad check karo: Play Console, App bundle explorer, ya `aapt dump permissions app-release.apk` (ya Android Studio, Build, Analyze APK, AndroidManifest.xml). Agar koi permission is list se zyada ho to mujhe batao.
+
+**Data safety: IS UPDATE MEIN FORM BADLEGA (pehle mic aur location nahi the):**
+| Naya data type | Kyun | Collected / Shared | Required? |
+|---|---|---|---|
+| **Audio: Voice or sound recordings** | WhatsApp chat mein voice message record karke customer ko bhejna | Collected: Yes, Shared: No, purpose: App functionality | Optional |
+| **Location: Approximate location** aur **Precise location** | "Use my current location" se customer ko jagah bhejna | Collected: Yes, Shared: No, purpose: App functionality | Optional |
+| Financial info: **Purchase history** (optional, ehtiyat ke liye) | Billing page par receipts dikhana (pehle bhi dikhti thi; ab PDF share hota hai) | Collected: Yes, Shared: No, purpose: App functionality | Optional |
+
+Baaki sab pehle jaisa. Location ke baare mein: agar server location ko sirf WhatsApp message banane ke liye use karke fauran chhod deta hai (store nahi karta), Google ise "ephemeral processing" maanta hai aur tab "collected" nahi gina jaata. **Confirm karo** backend developer se; shak ho to "Collected" declare karo, wo galat "No" se safe hai. Privacy policy mein bhi ye lines jodo: voice message aur location sirf tab lete hain jab user khud bhejna chuney, aur customer tak pahunchane ke liye Meta (WhatsApp) ko dete hain.
+
+**Store listing:** description mein WhatsApp ke "voice messages, location" aur GBP ke "AI Studio publish" jaisi lines chaho to jodo (section 2 ka draft). Screenshots purane chalenge; chaho to naye (receipt, WhatsApp voice) daalo.
+
+**Build (tum chalao):**
+```
+flutter pub get
+```
+```
+flutter build appbundle --release
+```
+```
+flutter build apk --release
+```
+AAB: `build\app\outputs\bundle\release\app-release.aab`. APK: `build\app\outputs\flutter-apk\app-release.apk`. Nayi package `pdf` (sirf Dart, koi native code nahi) judi hai, to pehli build thodi lambi ho sakti hai.
+
+**Upload se pehle (server):**
+1. Backend deploy ho chuka ho jisme WhatsApp media upload (audio m4a), contacts import, campaign tags, GBP brand kit, AI Studio publish, site settings, API keys wale routes hain.
+2. **Backend developer ko ye 3 bug batane hain:** (a) `contact_tag` pivot kabhi bharta nahi, isliye tag filter aur campaign audience by tag 0 deta hai; (b) audio upload ki MIME list m4a (`audio/mp4`, `audio/x-m4a`) ko reject kar sakti hai: asli phone se voice message bhejkar check karo; (c) web par Our Clients / Our Work ka Hide/Show 422 deta hai (app poora record bhejta hai, isliye app mein chalta hai).
+3. Reviewer ke demo account ka plan wahi rakho; password mat badlo.
+4. `APP_MIN_SUPPORTED_VERSION` / `APP_LATEST_VERSION` **abhi mat badhao**. Dono stores (Play aur App Store) par 2.3.0 live ho jaye, 100% rollout ho, tab hi.
+
+**Phone par regression (release se pehle), Android:**
+- Login: email + password, Google, mobile OTP, logout, dobara login. 2.2.0 se update karne par logged in rahe.
+- WhatsApp: inbox, chat kholo, text bhejo, **voice message** (permission popup, record, bhejo, sunke dekho), **location bhejo** ("Use my current location", permission popup, naksha tile), tag, CSV import, campaign, bulk send.
+- GBP: dashboard, reviews reply, AI Studio publish, brand kit.
+- Billing: receipt kholo, **Share as PDF**, PDF Files/Drive mein save karke kholo.
+- Support: naya ticket (priority ke saath), search, status filter.
+- Mic ya location permission "Deny" karke dekho: app crash na ho, saaf message aaye.
+- Chhota phone, bada font, offline mode, app restart.
+- Super admin (agar account hai): Companies, Settings, Clients/Work, BDM team, API keys.
+
+**Live hone ke baad:** git tag `v2.3.0-live`; pehle staged rollout 20% (1 se 2 din), mic/location aur PDF share ke crash dekho; phir 100%.
 
 ## 0. Update 2.2.0 (6): Mobile OTP login
 
@@ -57,7 +120,7 @@ Jo baat code se pakki hai wo "Pakka" likhi hai. Jo server ya web policy par nirb
 
 ## 1. Data safety form
 
-App ka code: sirf `INTERNET` aur `POST_NOTIFICATIONS` permission. Koi location, contacts (phone ki), camera/mic ki permission nahi.
+App ka code (2.1.0/2.2.0): sirf `INTERNET` aur `POST_NOTIFICATIONS` permission. **2.3.0 mein `RECORD_AUDIO` aur location permissions judi hain, upar section 00 ka Data safety table dekho.** Contacts (phone ki) aur camera ki permission ab bhi nahi hai.
 SDKs: Firebase (sirf push, `firebase_messaging`), Google sign-in, image/file picker. Koi ads, analytics ya crash-report SDK nahi.
 
 ### 1.1 Shuru ke sawaal
@@ -87,8 +150,10 @@ Sab ka purpose: **App functionality**. Jahan likha hai wahan **Account managemen
 | Files and docs | **Files and docs** | Chat/bulk send mein bheje documents | Optional |
 | App info and performance | (kuch nahi) | Koi crash/diagnostics SDK nahi | n/a |
 | Device or other IDs | **Device or other IDs** | Push ke liye Firebase/FCM token | Required (push ke liye) |
+| Audio (2.3.0 se) | **Voice or sound recordings** | WhatsApp voice message | Optional |
+| Location (2.3.0 se) | **Approximate** aur **Precise location** | "Use my current location" | Optional |
 
-**Declare mat karo (app mein nahi hai):** Location, Contacts (phone ki), Calendar, Health & fitness, Audio files/Voice (app record nahi karti), Web browsing, Search history, Credit score, Payment info (kharidari website par hoti hai, app mein nahi).
+**Declare mat karo (app mein nahi hai):** Contacts (phone ki), Calendar, Health & fitness, Web browsing, Search history, Credit score, Payment info (kharidari website par hoti hai, app mein nahi).
 
 ### 1.3 Sharing (third party ko dena)
 Recommended jawab: **"No data shared"**, kyunki Google ke niyam ke hisaab se ye cheezein "sharing" nahi gini jaati:

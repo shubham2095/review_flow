@@ -3,6 +3,28 @@
 How to build and publish the iOS app. The Dart code in `lib/` is shared with
 Android; only the `ios/` folder and a few platform checks are iOS-specific.
 
+## Update 2.3.0 (build 7): what the iOS developer must do
+
+Same code as Android (`pubspec.yaml`: `version: 2.3.0+7`). Nothing under `ios/` changed except what the plugins need, and `Info.plist` already has the texts:
+`NSMicrophoneUsageDescription` (WhatsApp voice messages), `NSLocationWhenInUseUsageDescription` ("Use my current location"), `NSPhotoLibraryUsageDescription`, `NSCameraUsageDescription`.
+
+On the Mac, in this order:
+1. `git pull` the branch, then `flutter pub get`.
+2. `cd ios && pod install && cd ..` (new package `pdf` is Dart only, no pod; `record` and `geolocator` need their pods).
+3. `flutter build ios --no-codesign` must finish with no error. Then Archive as usual.
+4. On a real iPhone check: WhatsApp chat mic button (popup, record, send, play), "Use my current location" (popup, map tile), Billing, tap a receipt, **Share as PDF** (share sheet, Save to Files), Support (new ticket with priority, search, filter), file chooser for CSV import, photo picker.
+5. iPhone rules stay: no buy or plan links, no Google sign-in, push off. Billing shows receipts and credits read-only.
+
+**App Privacy (nutrition label) additions for 2.3.0**, all "Linked to the user", purpose "App Functionality", **not used for tracking**:
+- **Audio Data** (voice messages the user records and sends).
+- **Precise Location** and **Coarse Location** (only when the user taps "Use my current location"). If the server keeps nothing, say so in review notes.
+- **Purchase History** (billing receipts shown read-only), optional but safe.
+Existing answers (name, email, phone, photos, user content) stay.
+
+**Review notes addition:** "Voice messages and location are only used when the user taps the mic or the location button in a WhatsApp chat. Permission texts explain this. The app has no purchase options."
+
+Do not raise `APP_MIN_SUPPORTED_VERSION` until 2.3.0 is live on both stores.
+
 ## What is different on iOS (first release)
 
 Controlled in one file, `lib/services/platform_rules.dart`:
@@ -25,7 +47,7 @@ Android behaves exactly as before.
   Android id `com.heltog.review_flow`). Set it in `ios/Runner.xcodeproj` before
   you create the app in App Store Connect. It cannot change afterwards.
 - Name on the home screen: `Eydia`.
-- Version comes from `pubspec.yaml` (`2.0.0+4`): `2.0.0` is the version, `4` the
+- Version comes from `pubspec.yaml` (now `2.3.0+7`): `2.3.0` is the version, `7` the
   build number. Every upload of the same version needs a build number App Store
   Connect has not seen yet.
 
