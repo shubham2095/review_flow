@@ -6,6 +6,7 @@ import '../models/whatsapp_models.dart';
 import '../services/access_problem.dart';
 import '../services/whatsapp_service.dart';
 import '../theme/brand.dart';
+import '../widgets/campaign_tag_picker.dart';
 import '../widgets/date_format.dart';
 import '../widgets/sheet_notice.dart';
 import '../widgets/wa_template_preview.dart';
@@ -15,7 +16,28 @@ import 'whatsapp_template_picker.dart';
 /// Builds a campaign draft: a name, an approved template and an audience. It
 /// is saved as a draft; sending starts from the campaign page.
 class WhatsAppCampaignCreateScreen extends StatefulWidget {
-  const WhatsAppCampaignCreateScreen({super.key});
+  const WhatsAppCampaignCreateScreen({
+    super.key,
+    this.loadTags,
+    this.createCampaign,
+    this.discardCampaign,
+    this.pickTemplate,
+  });
+
+  /// The server calls and the template chooser; replaceable in tests.
+  final Future<List<WaTag>> Function()? loadTags;
+  final Future<WaCampaign> Function({
+    required String name,
+    required String templateId,
+    required String source,
+    required List<String> tags,
+    DateTime? scheduledAt,
+  })?
+  createCampaign;
+
+  /// Removes a draft that matched nobody.
+  final Future<void> Function(WaCampaign campaign)? discardCampaign;
+  final Future<WaTemplate?> Function()? pickTemplate;
 
   @override
   State<WhatsAppCampaignCreateScreen> createState() =>
@@ -27,6 +49,9 @@ class _WhatsAppCampaignCreateScreenState
   final _name = TextEditingController();
   WaTemplate? _template;
   String _source = '';
+
+  /// Tag names the campaign goes to (empty: everyone the source allows).
+  List<String> _tags = [];
   bool _schedule = false;
   DateTime? _scheduledAt;
   bool _busy = false;
@@ -41,7 +66,21 @@ class _WhatsAppCampaignCreateScreenState
     super.dispose();
   }
 
+  Future<void> _pickTags() async {
+    final chosen = await pickCampaignTags(
+      context,
+      selected: _tags,
+      loadTags: widget.loadTags,
+    );
+    if (chosen != null && mounted) setState(() => _tags = chosen);
+  }
+
   Future<void> _pickTemplate() async {
+    if (widget.pickTemplate != null) {
+      final t = await widget.pickTemplate!();
+      if (t != null && mounted) setState(() => _template = t);
+      return;
+    }
     final t = await showModalBottomSheet<WaTemplate>(
       context: context,
       isScrollControlled: true,
@@ -131,12 +170,34 @@ class _WhatsAppCampaignCreateScreenState
       _notice = null;
     });
     try {
-      final c = await WhatsAppService.createCampaign(
+      final c = await (widget.createCampaign ?? _defaultCreate)(
         name: _name.text.trim(),
         templateId: t.id,
         source: _source,
+        tags: _tags,
         scheduledAt: _schedule ? _scheduledAt : null,
       );
+      if (_tags.isNotEmpty && c.total == 0) {
+        // Nobody has these tags: an empty campaign is no use, so it is removed.
+        try {
+          await (widget.discardCampaign ?? _defaultDiscard)(c);
+        } catch (_) {
+          // It stays in the list as an empty draft; the message below says so.
+        }
+        if (mounted) {
+          HapticFeedback.mediumImpact();
+          setState(() {
+            _busy = false;
+            _reviewing = false;
+            _notice =
+                'Nobody matched ${_tags.length == 1 ? 'the tag' : 'the tags'} '
+                '${_tags.map((t) => '"$t"').join(', ')}, so no campaign was '
+                'made. Check the tag on your contacts (it must be written the '
+                'same way) and try again.';
+          });
+        }
+        return;
+      }
       if (mounted) Navigator.of(context).pop(c);
     } catch (e) {
       if (mounted) {
@@ -148,6 +209,24 @@ class _WhatsAppCampaignCreateScreenState
       }
     }
   }
+
+  static Future<WaCampaign> _defaultCreate({
+    required String name,
+    required String templateId,
+    required String source,
+    required List<String> tags,
+    DateTime? scheduledAt,
+  }) => WhatsAppService.createCampaign(
+    name: name,
+    templateId: templateId,
+    source: source,
+    tags: tags,
+    scheduledAt: scheduledAt,
+  );
+
+  static Future<void> _defaultDiscard(WaCampaign c) => c.canDelete
+      ? WhatsAppService.deleteCampaign(c.id)
+      : WhatsAppService.cancelCampaign(c.id);
 
   InputDecoration _dec(String label, {String? hint}) =>
       waInputDecoration(label, hint: hint, onWhite: false);
@@ -300,6 +379,30 @@ class _WhatsAppCampaignCreateScreenState
                           ),
                       ],
                     ),
+                    _label('Only people with these tags (optional)'),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        for (final t in _tags)
+                          InputChip(
+                            label: Text(t),
+                            onDeleted: _busy
+                                ? null
+                                : () => setState(
+                                    () => _tags = [..._tags]..remove(t),
+                                  ),
+                            deleteButtonTooltipMessage: 'Remove tag $t',
+                          ),
+                        ActionChip(
+                          avatar: const Icon(Icons.sell_outlined, size: 16),
+                          label: Text(
+                            _tags.isEmpty ? 'Choose tags' : 'Change tags',
+                          ),
+                          onPressed: _busy ? null : _pickTags,
+                        ),
+                      ],
+                    ),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
                       child: Text(
@@ -446,6 +549,7 @@ class _WhatsAppCampaignCreateScreenState
               row('Name', _name.text.trim()),
               row('Template', t.name),
               row('Audience', sources[_source] ?? _source),
+              if (_tags.isNotEmpty) row('Tags', _tags.join(', ')),
               row(
                 'When',
                 _schedule && _scheduledAt != null

@@ -6,6 +6,8 @@ import 'package:image_picker/image_picker.dart';
 
 import '../models/whatsapp_models.dart';
 import '../services/access_problem.dart';
+import '../services/bulk_numbers_import.dart';
+import '../services/csv_file.dart';
 import '../services/whatsapp_service.dart';
 import '../theme/brand.dart';
 import '../widgets/sheet_notice.dart';
@@ -81,7 +83,10 @@ String removeBulkNumber(String text, String number) {
 /// Sends one approved template to a typed or pasted list of numbers. Fills in
 /// the template's body fields and uploads its media header when it has one.
 class WhatsAppBulkCreateScreen extends StatefulWidget {
-  const WhatsAppBulkCreateScreen({super.key});
+  const WhatsAppBulkCreateScreen({super.key, this.pickNumbersFile});
+
+  /// Opens the file chooser for a numbers file; replaceable in tests.
+  final Future<PickedCsv?> Function()? pickNumbersFile;
 
   @override
   State<WhatsAppBulkCreateScreen> createState() =>
@@ -129,6 +134,43 @@ class _WhatsAppBulkCreateScreenState extends State<WhatsAppBulkCreateScreen> {
     setState(() {
       _numbers.text = existing.isEmpty ? text : '$existing\n$text';
     });
+  }
+
+  /// Reads phone numbers out of a CSV or TXT file (any column) and adds the
+  /// new ones to the box.
+  Future<void> _importFile() async {
+    try {
+      final file = await (widget.pickNumbersFile ?? pickCsvFile)();
+      if (file == null || !mounted) return;
+      final found = numbersFromFileText(file.text);
+      if (found.isEmpty) {
+        _error('No phone numbers found in "${file.name}".');
+        return;
+      }
+      final merged = mergeNumbers(_numbers.text, found);
+      setState(() {
+        _numbers.text = merged.text;
+        _notice = null;
+      });
+      final n = merged.added;
+      showToast(
+        context,
+        n == 0
+            ? 'Those numbers were already in the list.'
+            : 'Added $n new ${n == 1 ? 'number' : 'numbers'} from ${file.name}.',
+      );
+    } on CsvTooBig {
+      if (mounted) {
+        _error('That file is over 5 MB. Split it into smaller files.');
+      }
+    } catch (_) {
+      if (mounted) {
+        _error(
+          'Could not open that file. Allow access for Eydia in your phone '
+          'settings and try again.',
+        );
+      }
+    }
   }
 
   void _addCode() {
@@ -578,6 +620,15 @@ class _WhatsAppBulkCreateScreenState extends State<WhatsAppBulkCreateScreen> {
                             ),
                             label: const Text('Paste from clipboard'),
                             onPressed: _busy ? null : _paste,
+                          ),
+                          ActionChip(
+                            avatar: const Icon(
+                              Icons.upload_file_rounded,
+                              size: 16,
+                            ),
+                            label: const Text('Import from a file'),
+                            tooltip: 'Read numbers from a CSV or TXT file',
+                            onPressed: _busy ? null : _importFile,
                           ),
                           if (_tenDigit > 0)
                             ActionChip(

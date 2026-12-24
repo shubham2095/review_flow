@@ -6,6 +6,8 @@ import 'package:google_fonts/google_fonts.dart';
 import '../models/whatsapp_models.dart';
 import '../services/access_problem.dart';
 import '../services/api_service.dart';
+import '../services/campaign_reports.dart';
+import '../services/share_file.dart';
 import '../services/whatsapp_service.dart';
 import '../theme/brand.dart';
 import '../widgets/text_scale.dart';
@@ -18,9 +20,18 @@ import 'whatsapp_campaigns_screen.dart' show campaignStatus;
 /// One campaign: delivery numbers, who it went to, and Start, Pause, Cancel
 /// or Delete depending on where it is. Refreshes itself while it is sending.
 class WhatsAppCampaignDetailScreen extends StatefulWidget {
-  const WhatsAppCampaignDetailScreen({super.key, required this.campaignId});
+  const WhatsAppCampaignDetailScreen({
+    super.key,
+    required this.campaignId,
+    this.load,
+    this.share,
+  });
 
   final String campaignId;
+
+  /// The server call and the share sheet; replaceable in tests.
+  final Future<WaCampaignDetail> Function(String id)? load;
+  final ShareTextFile? share;
 
   @override
   State<WhatsAppCampaignDetailScreen> createState() =>
@@ -55,7 +66,9 @@ class _WhatsAppCampaignDetailScreenState
 
   Future<void> _load({bool silent = false}) async {
     try {
-      final d = await WhatsAppService.campaign(widget.campaignId);
+      final d = await (widget.load ?? WhatsAppService.campaign)(
+        widget.campaignId,
+      );
       if (!mounted) return;
       setState(() {
         _detail = d;
@@ -68,6 +81,20 @@ class _WhatsAppCampaignDetailScreenState
         _error = e;
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _share(BuildContext buttonContext, WaCampaign c) async {
+    final origin = shareOriginOf(buttonContext);
+    try {
+      await (widget.share ?? shareTextFile)(
+        fileName: campaignReportFileName(c),
+        content: campaignReportCsv(c),
+        subject: 'Campaign report',
+        origin: origin,
+      );
+    } catch (e) {
+      _snack(errorLine(e));
     }
   }
 
@@ -463,6 +490,16 @@ class _WhatsAppCampaignDetailScreenState
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
         foregroundColor: ink,
+        actions: [
+          if (d != null)
+            Builder(
+              builder: (ctx) => IconButton(
+                tooltip: 'Download report',
+                icon: const Icon(Icons.file_download_outlined),
+                onPressed: () => _share(ctx, d.campaign),
+              ),
+            ),
+        ],
       ),
       body: body,
       bottomNavigationBar: d == null ? null : _actions(d.campaign),

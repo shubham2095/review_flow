@@ -6,6 +6,8 @@ import 'package:google_fonts/google_fonts.dart';
 import '../models/whatsapp_models.dart';
 import '../services/access_problem.dart';
 import '../services/api_service.dart';
+import '../services/campaign_reports.dart';
+import '../services/share_file.dart';
 import '../services/whatsapp_service.dart';
 import '../theme/brand.dart';
 import '../widgets/date_format.dart';
@@ -49,7 +51,16 @@ import 'whatsapp_campaign_detail_screen.dart';
 /// Campaigns (a template to your contacts) and bulk sends (a template to a
 /// list of numbers) in two tabs.
 class WhatsAppCampaignsScreen extends StatefulWidget {
-  const WhatsAppCampaignsScreen({super.key, this.embedded = false});
+  const WhatsAppCampaignsScreen({
+    super.key,
+    this.embedded = false,
+    this.fetchCampaigns,
+    this.share,
+  });
+
+  /// The server call and the share sheet; replaceable in tests.
+  final Future<WaCampaignPage> Function({int page})? fetchCampaigns;
+  final ShareTextFile? share;
 
   /// Inside the WhatsApp tabs: no AppBar (the shell has the top bar) and no
   /// second offline banner; the two inner tabs sit at the top of the page.
@@ -146,7 +157,11 @@ class _WhatsAppCampaignsScreenState extends State<WhatsAppCampaignsScreen>
             child: TabBarView(
               controller: _tabs,
               children: [
-                _CampaignsTab(key: _campaignsKey),
+                _CampaignsTab(
+                  key: _campaignsKey,
+                  fetch: widget.fetchCampaigns,
+                  share: widget.share,
+                ),
                 _BulkTab(key: _bulkKey),
               ],
             ),
@@ -160,7 +175,10 @@ class _WhatsAppCampaignsScreenState extends State<WhatsAppCampaignsScreen>
 // ---------------------------------------------------------------------------
 
 class _CampaignsTab extends StatefulWidget {
-  const _CampaignsTab({super.key});
+  const _CampaignsTab({super.key, this.fetch, this.share});
+
+  final Future<WaCampaignPage> Function({int page})? fetch;
+  final ShareTextFile? share;
 
   @override
   State<_CampaignsTab> createState() => _CampaignsTabState();
@@ -211,9 +229,44 @@ class _CampaignsTabState extends State<_CampaignsTab>
     super.dispose();
   }
 
+  Future<WaCampaignPage> _fetch(int page) =>
+      (widget.fetch ?? WhatsAppService.campaigns)(page: page);
+
+  bool _exporting = false;
+
+  /// Every campaign as one CSV (all pages), shared from the phone.
+  Future<void> _exportAll(BuildContext buttonContext) async {
+    if (_exporting) return;
+    final origin = shareOriginOf(buttonContext);
+    setState(() => _exporting = true);
+    try {
+      var all = [..._items];
+      var page = _page;
+      var more = _hasMore;
+      var guard = 0;
+      while (more && guard++ < 100) {
+        final res = await _fetch(page + 1);
+        final have = all.map((c) => c.id).toSet();
+        all = [...all, ...res.items.where((c) => !have.contains(c.id))];
+        page = res.page;
+        more = res.hasMore;
+      }
+      await (widget.share ?? shareTextFile)(
+        fileName: allCampaignsFileName(DateTime.now()),
+        content: allCampaignsCsv(all),
+        subject: 'Campaign report',
+        origin: origin,
+      );
+    } catch (e) {
+      if (mounted) showToast(context, errorLine(e));
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
   Future<void> reload() async {
     try {
-      final res = await WhatsAppService.campaigns();
+      final res = await _fetch(1);
       if (!mounted) return;
       setState(() {
         _items = res.items;
@@ -236,7 +289,7 @@ class _CampaignsTabState extends State<_CampaignsTab>
     if (!mounted || !_active || _loading || _loadingMore || _page > 1) return;
     if (!force && !_items.any((c) => c.isRunning)) return;
     try {
-      final res = await WhatsAppService.campaigns();
+      final res = await _fetch(1);
       if (mounted && _page == 1) {
         setState(() {
           _items = res.items;
@@ -252,7 +305,7 @@ class _CampaignsTabState extends State<_CampaignsTab>
     if (_loadingMore || !_hasMore || _loading) return;
     setState(() => _loadingMore = true);
     try {
-      final res = await WhatsAppService.campaigns(page: _page + 1);
+      final res = await _fetch(_page + 1);
       if (!mounted) return;
       setState(() {
         final have = _items.map((c) => c.id).toSet();
@@ -323,8 +376,32 @@ class _CampaignsTabState extends State<_CampaignsTab>
               controller: _scroll,
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-              itemCount: _items.length + (_loadingMore ? 1 : 0),
-              itemBuilder: (_, i) {
+              itemCount: _items.length + 1 + (_loadingMore ? 1 : 0),
+              itemBuilder: (_, row) {
+                if (row == 0) {
+                  return Align(
+                    alignment: Alignment.centerRight,
+                    child: Builder(
+                      builder: (ctx) => TextButton.icon(
+                        onPressed: _exporting ? null : () => _exportAll(ctx),
+                        icon: _exporting
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.file_download_outlined,
+                                size: 18,
+                              ),
+                        label: const Text('Download report'),
+                      ),
+                    ),
+                  );
+                }
+                final i = row - 1;
                 if (i >= _items.length) {
                   return const Padding(
                     padding: EdgeInsets.all(16),

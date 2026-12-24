@@ -1,26 +1,16 @@
-import 'dart:convert';
-
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../services/access_problem.dart';
 import '../services/contact_import.dart';
+import '../services/csv_file.dart';
 import '../services/share_file.dart';
 import '../services/whatsapp_service.dart';
 import '../theme/brand.dart';
 import '../widgets/gradient_button.dart';
 import '../widgets/offline_banner.dart';
 import '../widgets/wa_ui.dart';
-
-/// A CSV file the person chose.
-class PickedCsv {
-  const PickedCsv(this.name, this.text);
-
-  final String name;
-  final String text;
-}
 
 /// Reads a file of contacts: choose the file, check what was found, import.
 /// Pops with a line to show on the Contacts list when something was imported.
@@ -49,8 +39,6 @@ class WhatsAppContactImportScreen extends StatefulWidget {
 
 enum _Stage { choose, preview, importing, done }
 
-const _maxFileBytes = 5 * 1024 * 1024;
-
 class _WhatsAppContactImportScreenState
     extends State<WhatsAppContactImportScreen> {
   final _code = TextEditingController();
@@ -73,23 +61,10 @@ class _WhatsAppContactImportScreenState
     super.dispose();
   }
 
-  Future<PickedCsv?> _defaultPick() async {
-    final file = await FilePicker.pickFile(
-      type: FileType.custom,
-      allowedExtensions: const ['csv', 'txt'],
-    );
-    if (file == null) return null;
-    final bytes = await file.readAsBytes();
-    if (bytes.length > _maxFileBytes) {
-      throw const FormatException('big');
-    }
-    return PickedCsv(file.name, utf8.decode(bytes, allowMalformed: true));
-  }
-
   Future<void> _choose() async {
     setState(() => _problem = null);
     try {
-      final picked = await (widget.pickFile ?? _defaultPick)();
+      final picked = await (widget.pickFile ?? pickCsvFile)();
       if (picked == null || !mounted) return;
       final plan = parseContactsCsv(picked.text);
       if (plan.rows.isEmpty) {
@@ -109,7 +84,7 @@ class _WhatsAppContactImportScreenState
         _fileName = picked.name;
         _stage = _Stage.preview;
       });
-    } on FormatException {
+    } on CsvTooBig {
       setState(
         () => _problem =
             'That file is over 5 MB. Split it and import '

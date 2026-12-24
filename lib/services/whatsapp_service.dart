@@ -519,6 +519,7 @@ class WhatsAppService {
     required String name,
     required String templateId,
     String source = '',
+    List<String> tags = const [],
     DateTime? scheduledAt,
   }) async {
     final res = await _api.post(
@@ -526,7 +527,11 @@ class WhatsAppService {
       body: {
         'name': name,
         'template_id': templateId,
-        if (source.isNotEmpty) 'audience_filter': {'source': source},
+        if (source.isNotEmpty || tags.isNotEmpty)
+          'audience_filter': {
+            if (source.isNotEmpty) 'source': source,
+            if (tags.isNotEmpty) 'tags': tags,
+          },
         if (scheduledAt != null)
           'scheduled_at': scheduledAt.toUtc().toIso8601String(),
       },

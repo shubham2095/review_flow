@@ -6,6 +6,8 @@ import 'package:google_fonts/google_fonts.dart';
 import '../models/whatsapp_models.dart';
 import '../services/access_problem.dart';
 import '../services/api_service.dart';
+import '../services/campaign_reports.dart';
+import '../services/share_file.dart';
 import '../services/whatsapp_service.dart';
 import '../theme/brand.dart';
 import '../widgets/date_format.dart';
@@ -16,9 +18,18 @@ import '../widgets/wa_ui.dart';
 /// One bulk send: progress, each number's result, and "Retry failed".
 /// Refreshes itself while it is still sending.
 class WhatsAppBulkDetailScreen extends StatefulWidget {
-  const WhatsAppBulkDetailScreen({super.key, required this.bulkId});
+  const WhatsAppBulkDetailScreen({
+    super.key,
+    required this.bulkId,
+    this.load,
+    this.share,
+  });
 
   final String bulkId;
+
+  /// The server call and the share sheet; replaceable in tests.
+  final Future<WaBulkSend> Function(String id)? load;
+  final ShareTextFile? share;
 
   @override
   State<WhatsAppBulkDetailScreen> createState() =>
@@ -42,6 +53,20 @@ class _WhatsAppBulkDetailScreenState extends State<WhatsAppBulkDetailScreen> {
     });
   }
 
+  Future<void> _share(BuildContext buttonContext, WaBulkSend b) async {
+    final origin = shareOriginOf(buttonContext);
+    try {
+      await (widget.share ?? shareTextFile)(
+        fileName: bulkReportFileName(b),
+        content: bulkReportCsv(b),
+        subject: 'Bulk send report',
+        origin: origin,
+      );
+    } catch (e) {
+      if (mounted) showToast(context, errorLine(e));
+    }
+  }
+
   @override
   void dispose() {
     _poll?.cancel();
@@ -50,7 +75,7 @@ class _WhatsAppBulkDetailScreenState extends State<WhatsAppBulkDetailScreen> {
 
   Future<void> _load({bool silent = false}) async {
     try {
-      final s = await WhatsAppService.bulkSend(widget.bulkId);
+      final s = await (widget.load ?? WhatsAppService.bulkSend)(widget.bulkId);
       if (!mounted) return;
       setState(() {
         _send = s;
@@ -313,6 +338,16 @@ class _WhatsAppBulkDetailScreenState extends State<WhatsAppBulkDetailScreen> {
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
         foregroundColor: ink,
+        actions: [
+          if (s != null)
+            Builder(
+              builder: (ctx) => IconButton(
+                tooltip: 'Download report',
+                icon: const Icon(Icons.file_download_outlined),
+                onPressed: () => _share(ctx, s),
+              ),
+            ),
+        ],
       ),
       body: body,
       bottomNavigationBar: !showRetry

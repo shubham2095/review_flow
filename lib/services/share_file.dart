@@ -12,6 +12,16 @@ Rect? shareOriginOf(BuildContext buttonContext) {
   return box.localToGlobal(Offset.zero) & box.size;
 }
 
+/// The shape of [shareTextFile], so a screen can take a stand-in in tests.
+typedef ShareTextFile =
+    Future<void> Function({
+      required String fileName,
+      required String content,
+      String mimeType,
+      String? subject,
+      Rect? origin,
+    });
+
 /// Writes [content] to a file in the phone's temporary folder and opens the
 /// share sheet with it (Drive, WhatsApp, e-mail, Save to Files).
 Future<void> shareTextFile({
