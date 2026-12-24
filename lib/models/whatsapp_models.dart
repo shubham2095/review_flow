@@ -363,20 +363,29 @@ class WaTemplateButton {
     required this.text,
     this.url = '',
     this.phone = '',
+    this.example = '',
   });
 
-  factory WaTemplateButton.fromJson(Map<String, dynamic> j) => WaTemplateButton(
-    type: asStr(j['type']).toUpperCase(),
-    text: asStr(j['text']),
-    url: asStr(j['url']),
-    phone: asStr(j['phone_number']),
-  );
+  factory WaTemplateButton.fromJson(Map<String, dynamic> j) {
+    // Meta sends the offer code as a list of one.
+    final ex = j['example'];
+    return WaTemplateButton(
+      type: asStr(j['type']).toUpperCase(),
+      text: asStr(j['text']),
+      url: asStr(j['url']),
+      phone: asStr(j['phone_number']),
+      example: ex is List ? (ex.isEmpty ? '' : asStr(ex.first)) : asStr(ex),
+    );
+  }
 
   /// QUICK_REPLY, URL, PHONE_NUMBER or COPY_CODE.
   final String type;
   final String text;
   final String url;
   final String phone;
+
+  /// The sample offer code on a COPY_CODE button.
+  final String example;
 }
 
 /// A message template (GET /templates). Only name and language can be sent
@@ -1272,4 +1281,95 @@ class WaTag {
 
   /// "#a1b2c3", chosen by the server.
   final String color;
+}
+
+/// What Meta says about the WhatsApp account right now
+/// (GET /whatsapp/account-health): daily limit, quality, standing, balance.
+class WaAccountHealth {
+  const WaAccountHealth({
+    required this.connected,
+    required this.hasHealth,
+    this.error = '',
+    this.balanceAmount = '',
+    this.balanceCurrency = '',
+    this.dailyLimit,
+    this.dailyLimitLabel = '',
+    this.quality = '',
+    this.accountStatus = '',
+    this.displayNumber = '',
+    this.billingCurrency = '',
+  });
+
+  factory WaAccountHealth.fromJson(Map<String, dynamic> j) {
+    final h = asMap(j['health']);
+    final waba = asMap(h['waba']);
+    final phone = asMap(h['phone']);
+    final balance = asMap(h['balance']);
+    final limit = h['daily_messaging_limit'];
+    return WaAccountHealth(
+      connected: j['connected'] == true,
+      hasHealth: h.isNotEmpty,
+      error: asStr(j['error']),
+      balanceAmount: asStr(balance['amount']),
+      balanceCurrency: asStr(balance['currency']),
+      dailyLimit: limit == null ? null : asInt(limit),
+      dailyLimitLabel: asStr(h['daily_messaging_limit_label']),
+      quality: asStr(phone['quality_rating']),
+      accountStatus: asStr(waba['account_review_status']),
+      displayNumber: asStr(phone['display_phone_number']),
+      billingCurrency: asStr(waba['currency']),
+    );
+  }
+
+  final bool connected;
+
+  /// False when Meta could not be reached or nothing is connected yet.
+  final bool hasHealth;
+  final String error;
+  final String balanceAmount;
+  final String balanceCurrency;
+
+  /// Unique customers per day; -1 means unlimited, null means Meta did not say.
+  final int? dailyLimit;
+  final String dailyLimitLabel;
+  final String quality;
+  final String accountStatus;
+  final String displayNumber;
+  final String billingCurrency;
+
+  /// The daily limit in words: "Unlimited", "1,000 / day" or "As set by Meta".
+  String get limitText {
+    if (dailyLimit == -1) return 'Unlimited';
+    return dailyLimitLabel.isEmpty ? 'As set by Meta' : dailyLimitLabel;
+  }
+
+  /// The balance, or "Post-paid" when Meta reports no prepaid credit.
+  String get balanceText => balanceAmount.isEmpty
+      ? 'Post-paid'
+      : (balanceCurrency.isEmpty
+            ? balanceAmount
+            : '$balanceAmount $balanceCurrency');
+
+  /// "Active" style words: Meta sends "APPROVED" or "PENDING" in capitals.
+  String get statusText {
+    if (accountStatus.isEmpty) return '—';
+    final s = accountStatus.toLowerCase().replaceAll('_', ' ');
+    return s[0].toUpperCase() + s.substring(1);
+  }
+}
+
+/// Meta's quality colour as the web names it: High, Medium or Low.
+String waQualityLabel(String rating) {
+  switch (rating.toUpperCase()) {
+    case 'GREEN':
+      return 'High';
+    case 'YELLOW':
+      return 'Medium';
+    case 'RED':
+      return 'Low';
+    case '':
+      return '—';
+    default:
+      return 'Not rated yet';
+  }
 }

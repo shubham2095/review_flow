@@ -2,6 +2,7 @@ import '../models/gbp_models.dart';
 import '../models/whatsapp_models.dart';
 import 'api_service.dart';
 import 'contact_import.dart';
+import 'template_buttons.dart';
 
 /// WhatsApp calls (/api/v1/whatsapp/...). Later phases add inbox, contacts,
 /// templates and campaigns here.
@@ -13,6 +14,11 @@ class WhatsAppService {
   /// Free home summary: numbers plus inbox and message counts.
   static Future<WaOverview> overview() async =>
       WaOverview.fromJson(await _api.get('/whatsapp/overview'));
+
+  /// Live account standing from Meta. Can answer with `hasHealth` false when
+  /// Meta is out of reach, which is not an error.
+  static Future<WaAccountHealth> accountHealth() async =>
+      WaAccountHealth.fromJson(await _api.get('/whatsapp/account-health'));
 
   static Future<List<WaNumber>> numbers() async {
     final res = await _api.get('/whatsapp/numbers');
@@ -406,6 +412,7 @@ class WhatsAppService {
   static Future<WaTemplatePage> templates({
     String search = '',
     String? status,
+    String? category,
     int page = 1,
   }) async {
     final q = <String, String>{
@@ -413,6 +420,7 @@ class WhatsAppService {
       'per_page': '30',
       if (search.isNotEmpty) 'search': search,
       if (status != null && status.isNotEmpty) 'status': status,
+      if (category != null && category.isNotEmpty) 'category': category,
     };
     final res = await _api.get('/templates?${Uri(queryParameters: q).query}');
     final meta = asMap(res['meta']);
@@ -473,16 +481,7 @@ class WhatsAppService {
         if (headerHandle.isNotEmpty) 'header_handle': headerHandle,
         if (bodyExamples.isNotEmpty) 'body_example': bodyExamples,
         if (footer.isNotEmpty) 'footer': footer,
-        if (buttons.isNotEmpty)
-          'buttons': [
-            for (final b in buttons)
-              {
-                'type': b.type,
-                'text': b.text,
-                if (b.type == 'URL') 'url': b.url,
-                if (b.type == 'PHONE_NUMBER') 'phone_number': b.phone,
-              },
-          ],
+        if (buttons.isNotEmpty) 'buttons': templateButtonsJson(buttons),
       },
     );
     return _msg(res, 'Template submitted for approval.');

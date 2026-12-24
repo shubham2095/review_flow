@@ -47,7 +47,16 @@ import 'whatsapp_template_sheet.dart';
 /// Templates: search, status filter, sync from Meta, create, open one to read
 /// it or delete it.
 class WhatsAppTemplatesScreen extends StatefulWidget {
-  const WhatsAppTemplatesScreen({super.key});
+  const WhatsAppTemplatesScreen({super.key, this.fetchTemplates});
+
+  /// Replaces the server call (tests).
+  final Future<WaTemplatePage> Function({
+    required String search,
+    String? status,
+    String? category,
+    required int page,
+  })?
+  fetchTemplates;
 
   @override
   State<WhatsAppTemplatesScreen> createState() =>
@@ -66,6 +75,7 @@ class _WhatsAppTemplatesScreenState extends State<WhatsAppTemplatesScreen> {
   bool _loadingMore = false;
   bool _syncing = false;
   String? _status; // null = all
+  String? _category; // null = all
   Object? _error;
   int _generation = 0;
 
@@ -75,7 +85,11 @@ class _WhatsAppTemplatesScreenState extends State<WhatsAppTemplatesScreen> {
   Map<String, int>? _counts;
 
   void _updateCounts() {
-    if (_status != null || _search.text.trim().isNotEmpty) return;
+    if (_status != null ||
+        _category != null ||
+        _search.text.trim().isNotEmpty) {
+      return;
+    }
     if (_hasMore) {
       _counts = null;
       return;
@@ -118,11 +132,13 @@ class _WhatsAppTemplatesScreenState extends State<WhatsAppTemplatesScreen> {
     super.dispose();
   }
 
-  Future<WaTemplatePage> _fetch(int page) => WhatsAppService.templates(
-    search: _search.text.trim(),
-    status: _status,
-    page: page,
-  );
+  Future<WaTemplatePage> _fetch(int page) =>
+      (widget.fetchTemplates ?? WhatsAppService.templates)(
+        search: _search.text.trim(),
+        status: _status,
+        category: _category,
+        page: page,
+      );
 
   Future<void> _load() async {
     final gen = ++_generation;
@@ -240,7 +256,8 @@ class _WhatsAppTemplatesScreenState extends State<WhatsAppTemplatesScreen> {
         ),
       );
     }
-    final filtering = _search.text.trim().isNotEmpty || _status != null;
+    final filtering =
+        _search.text.trim().isNotEmpty || _status != null || _category != null;
     return RefreshIndicator(
       color: brand,
       onRefresh: _load,
@@ -402,6 +419,28 @@ class _WhatsAppTemplatesScreenState extends State<WhatsAppTemplatesScreen> {
                 ],
               ),
             ),
+            SizedBox(
+              height: textScaled(context, 44),
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                children: [
+                  for (final e in _categories.entries)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text(e.value),
+                        selected: _category == e.key,
+                        onSelected: (_) {
+                          if (_category == e.key) return;
+                          _category = e.key;
+                          _restart();
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
             Expanded(child: _body()),
           ],
         ),
@@ -409,6 +448,14 @@ class _WhatsAppTemplatesScreenState extends State<WhatsAppTemplatesScreen> {
     );
   }
 }
+
+/// Meta's three template categories, as the web lists them.
+const _categories = <String?, String>{
+  null: 'Any type',
+  'MARKETING': 'Marketing',
+  'UTILITY': 'Utility',
+  'AUTHENTICATION': 'Authentication',
+};
 
 class _TemplateTile extends StatelessWidget {
   const _TemplateTile({required this.template, required this.onTap});

@@ -27,7 +27,17 @@ const _cInbound = Color(0xFFD99A1E);
 /// WhatsApp analytics: headline counts, the message funnel over 7, 30 or 90
 /// days with a daily chart, and how recent campaigns performed.
 class WhatsAppAnalyticsScreen extends StatefulWidget {
-  const WhatsAppAnalyticsScreen({super.key});
+  const WhatsAppAnalyticsScreen({
+    super.key,
+    this.loadDashboard,
+    this.loadStats,
+    this.loadCampaigns,
+  });
+
+  /// Replace the server calls (tests).
+  final Future<WaDashboard> Function()? loadDashboard;
+  final Future<WaMessageStats> Function(int days)? loadStats;
+  final Future<List<WaCampaignStat>> Function()? loadCampaigns;
 
   @override
   State<WhatsAppAnalyticsScreen> createState() =>
@@ -53,9 +63,9 @@ class _WhatsAppAnalyticsScreenState extends State<WhatsAppAnalyticsScreen> {
   Future<void> _load() async {
     try {
       final results = await Future.wait([
-        WhatsAppService.analyticsDashboard(),
-        WhatsAppService.messageStats(_days),
-        WhatsAppService.campaignStats(),
+        (widget.loadDashboard ?? WhatsAppService.analyticsDashboard)(),
+        (widget.loadStats ?? WhatsAppService.messageStats)(_days),
+        (widget.loadCampaigns ?? WhatsAppService.campaignStats)(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -83,7 +93,7 @@ class _WhatsAppAnalyticsScreenState extends State<WhatsAppAnalyticsScreen> {
       _rangeError = null;
     });
     try {
-      final s = await WhatsAppService.messageStats(days);
+      final s = await (widget.loadStats ?? WhatsAppService.messageStats)(days);
       if (mounted && _days == days) setState(() => _stats = s);
     } catch (e) {
       if (mounted) setState(() => _rangeError = e);
@@ -221,15 +231,17 @@ class _WhatsAppAnalyticsScreenState extends State<WhatsAppAnalyticsScreen> {
         ),
       ),
       const SectionTitle('Message funnel', padding: _headingPad),
-      SegmentedButton<int>(
-        showSelectedIcon: false,
-        segments: const [
-          ButtonSegment(value: 7, label: Text('7 days')),
-          ButtonSegment(value: 30, label: Text('30 days')),
-          ButtonSegment(value: 90, label: Text('90 days')),
+      Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          for (final d in analyticsRanges)
+            ChoiceChip(
+              label: Text('$d days'),
+              selected: _days == d,
+              onSelected: (_) => _setRange(d),
+            ),
         ],
-        selected: {_days},
-        onSelectionChanged: (v) => _setRange(v.first),
       ),
       const SizedBox(height: 12),
       if (_rangeError != null)
@@ -280,6 +292,9 @@ class _WhatsAppAnalyticsScreenState extends State<WhatsAppAnalyticsScreen> {
     ];
   }
 }
+
+/// The ranges the web offers.
+const analyticsRanges = [7, 14, 30, 60, 90];
 
 const _headingPad = EdgeInsets.fromLTRB(4, 26, 4, 12);
 

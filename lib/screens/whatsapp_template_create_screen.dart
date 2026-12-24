@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../models/whatsapp_models.dart';
 import '../services/access_problem.dart';
+import '../services/template_buttons.dart';
 import '../services/whatsapp_service.dart';
 import '../theme/brand.dart';
 import '../widgets/sheet_notice.dart';
@@ -197,7 +198,7 @@ class _WhatsAppTemplateCreateScreenState
   Future<void> _addButton() async {
     final b = await showDialog<WaTemplateButton>(
       context: context,
-      builder: (_) => const _ButtonDialog(),
+      builder: (_) => _ButtonDialog(types: buttonTypesAllowed(_buttons)),
     );
     if (b != null) setState(() => _buttons.add(b));
   }
@@ -640,6 +641,8 @@ class _WhatsAppTemplateCreateScreenState
                       ? Icons.open_in_new_rounded
                       : _buttons[i].type == 'PHONE_NUMBER'
                       ? Icons.call_rounded
+                      : _buttons[i].type == 'COPY_CODE'
+                      ? Icons.copy_rounded
                       : Icons.reply_rounded,
                   size: 18,
                   color: brand,
@@ -661,6 +664,7 @@ class _WhatsAppTemplateCreateScreenState
                       switch (_buttons[i].type) {
                         'URL' => _buttons[i].url,
                         'PHONE_NUMBER' => _buttons[i].phone,
+                        'COPY_CODE' => 'Copy code ${_buttons[i].example}',
                         _ => 'Quick reply',
                       },
                       maxLines: 1,
@@ -683,7 +687,7 @@ class _WhatsAppTemplateCreateScreenState
             ],
           ),
         ),
-      if (_buttons.length < 3)
+      if (buttonTypesAllowed(_buttons).isNotEmpty)
         OutlinedButton.icon(
           onPressed: _busy ? null : _addButton,
           icon: const Icon(Icons.add_rounded, size: 18),
@@ -693,7 +697,7 @@ class _WhatsAppTemplateCreateScreenState
         Padding(
           padding: const EdgeInsets.only(top: 4),
           child: Text(
-            'You can add up to 3 buttons.',
+            'You can add up to $templateMaxButtons buttons.',
             style: GoogleFonts.plusJakartaSans(fontSize: 12, color: muted),
           ),
         ),
@@ -885,7 +889,10 @@ class _WhatsAppTemplateCreateScreenState
 }
 
 class _ButtonDialog extends StatefulWidget {
-  const _ButtonDialog();
+  const _ButtonDialog({required this.types});
+
+  /// The types that can still be added (see [buttonTypesAllowed]).
+  final List<String> types;
 
   @override
   State<_ButtonDialog> createState() => _ButtonDialogState();
@@ -894,7 +901,7 @@ class _ButtonDialog extends StatefulWidget {
 class _ButtonDialogState extends State<_ButtonDialog> {
   final _text = TextEditingController();
   final _value = TextEditingController();
-  String _type = 'QUICK_REPLY';
+  late String _type = widget.types.first;
   String? _problem;
 
   @override
@@ -920,6 +927,12 @@ class _ButtonDialogState extends State<_ButtonDialog> {
       setState(() => _problem = 'Enter the full phone number.');
       return;
     }
+    if (_type == 'COPY_CODE' && value.isEmpty) {
+      setState(
+        () => _problem = 'Write a sample offer code, for example SAVE20.',
+      );
+      return;
+    }
     Navigator.pop(
       context,
       WaTemplateButton(
@@ -927,6 +940,7 @@ class _ButtonDialogState extends State<_ButtonDialog> {
         text: text,
         url: _type == 'URL' ? value : '',
         phone: _type == 'PHONE_NUMBER' ? value : '',
+        example: _type == 'COPY_CODE' ? value : '',
       ),
     );
   }
@@ -943,16 +957,9 @@ class _ButtonDialogState extends State<_ButtonDialog> {
               initialValue: _type,
               isExpanded: true,
               decoration: const InputDecoration(labelText: 'Type'),
-              items: const [
-                DropdownMenuItem(
-                  value: 'QUICK_REPLY',
-                  child: Text('Quick reply'),
-                ),
-                DropdownMenuItem(value: 'URL', child: Text('Open a link')),
-                DropdownMenuItem(
-                  value: 'PHONE_NUMBER',
-                  child: Text('Call a number'),
-                ),
+              items: [
+                for (final t in widget.types)
+                  DropdownMenuItem(value: t, child: Text(buttonTypeLabel(t))),
               ],
               onChanged: (v) => setState(() {
                 _type = v!;
@@ -968,14 +975,23 @@ class _ButtonDialogState extends State<_ButtonDialog> {
             if (_type != 'QUICK_REPLY')
               TextField(
                 controller: _value,
+                maxLength: _type == 'COPY_CODE' ? copyCodeMaxLength : null,
                 keyboardType: _type == 'URL'
                     ? TextInputType.url
+                    : _type == 'COPY_CODE'
+                    ? TextInputType.text
                     : TextInputType.phone,
                 decoration: InputDecoration(
-                  labelText: _type == 'URL' ? 'Link' : 'Phone number',
-                  hintText: _type == 'URL'
-                      ? 'https://example.com'
-                      : '+91 98765 43210',
+                  labelText: switch (_type) {
+                    'URL' => 'Link',
+                    'COPY_CODE' => 'Sample offer code',
+                    _ => 'Phone number',
+                  },
+                  hintText: switch (_type) {
+                    'URL' => 'https://example.com',
+                    'COPY_CODE' => 'SAVE20',
+                    _ => '+91 98765 43210',
+                  },
                 ),
               ),
             if (_problem != null)

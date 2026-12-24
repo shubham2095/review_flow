@@ -10,6 +10,7 @@ import '../widgets/fade_in.dart';
 import '../widgets/pressable.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/state_view.dart';
+import '../widgets/wa_account_health_card.dart';
 import '../widgets/wa_ui.dart';
 import 'whatsapp_campaign_create_screen.dart';
 import 'whatsapp_campaign_detail_screen.dart';
@@ -23,7 +24,18 @@ import 'whatsapp_number_sheet.dart';
 /// WhatsApp home: how the number is doing, today's numbers, quick actions,
 /// the latest chats, and a short setup guide until everything is switched on.
 class WhatsAppScreen extends StatefulWidget {
-  const WhatsAppScreen({super.key, this.onOpenInbox});
+  const WhatsAppScreen({
+    super.key,
+    this.onOpenInbox,
+    this.loadHealth,
+    this.loadOverview,
+    this.loadRecent,
+  });
+
+  /// Replace the server calls (tests).
+  final Future<WaAccountHealth> Function()? loadHealth;
+  final Future<WaOverview> Function()? loadOverview;
+  final Future<List<WaConversation>> Function()? loadRecent;
 
   /// Inside the WhatsApp tabs: opening the Inbox switches to the Inbox tab
   /// (on the given filter) instead of opening a second Inbox on top. Null: it
@@ -51,9 +63,11 @@ class _WhatsAppScreenState extends State<WhatsAppScreen> {
   /// section just does not show.
   Future<List<WaConversation>> _fetchRecent() async {
     try {
-      final page = await WhatsAppService.conversations();
-      final unread = page.items.where((c) => c.unread > 0);
-      final read = page.items.where((c) => c.unread == 0);
+      final items =
+          await (widget.loadRecent ??
+              () async => (await WhatsAppService.conversations()).items)();
+      final unread = items.where((c) => c.unread > 0);
+      final read = items.where((c) => c.unread == 0);
       return [...unread, ...read].take(3).toList();
     } catch (_) {
       return [];
@@ -63,7 +77,7 @@ class _WhatsAppScreenState extends State<WhatsAppScreen> {
   Future<void> _load() async {
     final recentFuture = _fetchRecent();
     try {
-      final data = await WhatsAppService.overview();
+      final data = await (widget.loadOverview ?? WhatsAppService.overview)();
       final recent = await recentFuture;
       if (!mounted) return;
       setState(() {
@@ -300,6 +314,8 @@ class _WhatsAppScreenState extends State<WhatsAppScreen> {
             ],
           ),
         ),
+        const SizedBox(height: 14),
+        FadeIn(delay: 120, child: WaAccountHealthCard(load: widget.loadHealth)),
         const SizedBox(height: 14),
         FadeIn(
           delay: 140,
