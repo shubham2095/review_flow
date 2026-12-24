@@ -1,0 +1,34 @@
+import 'dart:io';
+
+import 'package:flutter/widgets.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+
+/// Where a share button sits on screen. An iPad needs this to place the share
+/// sheet; phones ignore it. Call it with the button's own context.
+Rect? shareOriginOf(BuildContext buttonContext) {
+  final box = buttonContext.findRenderObject();
+  if (box is! RenderBox || !box.hasSize) return null;
+  return box.localToGlobal(Offset.zero) & box.size;
+}
+
+/// Writes [content] to a file in the phone's temporary folder and opens the
+/// share sheet with it (Drive, WhatsApp, e-mail, Save to Files).
+Future<void> shareTextFile({
+  required String fileName,
+  required String content,
+  String mimeType = 'text/csv',
+  String? subject,
+  Rect? origin,
+}) async {
+  final dir = await getTemporaryDirectory();
+  final file = File('${dir.path}/$fileName');
+  await file.writeAsString(content);
+  await SharePlus.instance.share(
+    ShareParams(
+      files: [XFile(file.path, mimeType: mimeType)],
+      subject: subject,
+      sharePositionOrigin: origin,
+    ),
+  );
+}

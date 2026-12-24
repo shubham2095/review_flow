@@ -1,6 +1,7 @@
 import '../models/gbp_models.dart';
 import '../models/whatsapp_models.dart';
 import 'api_service.dart';
+import 'contact_import.dart';
 
 /// WhatsApp calls (/api/v1/whatsapp/...). Later phases add inbox, contacts,
 /// templates and campaigns here.
@@ -318,6 +319,43 @@ class WhatsAppService {
   static Future<WaContactRecord> unhotContact(String id) async {
     final res = await _api.post('/contacts/$id/unhot');
     return WaContactRecord.fromJson(asMap(res['contact']));
+  }
+
+  // ---- Tags and import ----
+
+  /// The account's tag list (GET /tags), by name.
+  static Future<List<WaTag>> tags() async {
+    final res = await _api.get('/tags');
+    return _items(res['tags']).map(WaTag.fromJson).toList();
+  }
+
+  static Future<WaTag> createTag(String name) async {
+    final res = await _api.post('/tags', body: {'name': name});
+    return WaTag.fromJson(asMap(res['tag']));
+  }
+
+  /// Takes the tag off the list. Contacts that already have the tag in their
+  /// own tag text keep it.
+  static Future<void> deleteTag(String id) async {
+    await _api.delete('/tags/$id');
+  }
+
+  /// One batch of people (POST /contacts/import, at most 5000 at a time).
+  /// Existing numbers are updated, new ones created.
+  static Future<ContactImportTotals> importContacts(
+    List<ContactImportRow> rows,
+  ) async {
+    final res = await _api.post(
+      '/contacts/import',
+      body: {
+        'contacts': [for (final r in rows) r.toJson()],
+      },
+    );
+    return ContactImportTotals(
+      created: asInt(res['created']),
+      updated: asInt(res['updated']),
+      skipped: asInt(res['skipped']),
+    );
   }
 
   /// Asks the AI to look through recent chats for customers ready to buy. The

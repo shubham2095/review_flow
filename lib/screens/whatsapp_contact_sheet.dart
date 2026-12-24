@@ -30,9 +30,12 @@ List<String> parseTags(String raw, {List<String> existing = const []}) {
 /// switches to the form. Pops with a message when something changed so the
 /// list reloads; pops null when nothing did.
 class WhatsAppContactSheet extends StatefulWidget {
-  const WhatsAppContactSheet({super.key, this.contact});
+  const WhatsAppContactSheet({super.key, this.contact, this.loadTags});
 
   final WaContactRecord? contact;
+
+  /// The account's tag list, offered as quick picks; replaceable in tests.
+  final Future<List<WaTag>> Function()? loadTags;
 
   @override
   State<WhatsAppContactSheet> createState() => _WhatsAppContactSheetState();
@@ -55,7 +58,35 @@ class _WhatsAppContactSheetState extends State<WhatsAppContactSheet> {
   bool _busy = false;
   String? _notice;
 
+  /// Tags the account already uses, offered under "Add a tag".
+  List<String> _known = [];
+
   bool get _isNew => widget.contact == null;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadKnownTags();
+  }
+
+  Future<void> _loadKnownTags() async {
+    try {
+      final tags = await (widget.loadTags ?? WhatsAppService.tags)();
+      if (!mounted) return;
+      setState(() => _known = [for (final t in tags) t.name]);
+    } catch (_) {
+      // The picks are a convenience; typing a tag still works.
+    }
+  }
+
+  /// Known tags not yet on this contact, in the order the server sent them.
+  List<String> get _suggestions {
+    final have = _tags.map((t) => t.toLowerCase()).toSet();
+    return [
+      for (final k in _known)
+        if (!have.contains(k.toLowerCase())) k,
+    ].take(12).toList();
+  }
 
   @override
   void dispose() {
@@ -359,8 +390,9 @@ class _WhatsAppContactSheetState extends State<WhatsAppContactSheet> {
         _detailRow('Email', c.email),
         _detailRow('Company', c.company),
         _detailRow('Source', c.source),
+        _detailRow('WhatsApp ID', c.waId),
         _detailRow(
-          'Last chat',
+          'Last active',
           c.lastInteractionAt == null ? '' : fmtDate(c.lastInteractionAt!),
         ),
         _detailRow('Assigned to', c.agentName),
@@ -483,6 +515,31 @@ class _WhatsAppContactSheetState extends State<WhatsAppContactSheet> {
                 ),
               ),
         ),
+        if (_suggestions.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text(
+            'Your tags',
+            style: GoogleFonts.plusJakartaSans(fontSize: 12, color: muted),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              for (final t in _suggestions)
+                ActionChip(
+                  label: Text(t),
+                  avatar: const Icon(Icons.add_rounded, size: 16),
+                  tooltip: 'Add tag $t',
+                  onPressed: _busy
+                      ? null
+                      : () => setState(
+                          () => _tags = parseTags(t, existing: _tags),
+                        ),
+                ),
+            ],
+          ),
+        ],
         if (!_isNew) ...[
           SwitchListTile(
             contentPadding: EdgeInsets.zero,

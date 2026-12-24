@@ -518,6 +518,7 @@ class WaContactRecord {
     this.lastInteractionAt,
     this.agentName = '',
     this.hotScore,
+    this.waId = '',
   });
 
   factory WaContactRecord.fromJson(Map<String, dynamic> j) => WaContactRecord(
@@ -535,10 +536,14 @@ class WaContactRecord {
     lastInteractionAt: asDate(j['last_interaction_at']),
     agentName: asStr(asMap(j['assigned_agent'])['name']),
     hotScore: j['hot_score'] == null ? null : asInt(j['hot_score']),
+    waId: asStr(j['wa_id']),
   );
 
   final String id;
   final String phone;
+
+  /// The number WhatsApp knows the person by (digits only, with country code).
+  final String waId;
   final String name;
   final String email;
   final String company;
@@ -1250,4 +1255,21 @@ class WaCampaignStat {
   final int failed;
   final double deliveryRate;
   final double readRate;
+}
+
+/// A tag from the account's tag list (GET /tags).
+class WaTag {
+  const WaTag({required this.id, required this.name, this.color = ''});
+
+  factory WaTag.fromJson(Map<String, dynamic> j) => WaTag(
+    id: asStr(j['id']),
+    name: asStr(j['name']),
+    color: asStr(j['color']),
+  );
+
+  final String id;
+  final String name;
+
+  /// "#a1b2c3", chosen by the server.
+  final String color;
 }

@@ -6,6 +6,9 @@ import 'package:google_fonts/google_fonts.dart';
 import '../models/whatsapp_models.dart';
 import '../services/access_problem.dart';
 import '../services/api_service.dart';
+import '../services/contact_import.dart';
+import '../services/nav_access.dart';
+import '../services/session.dart';
 import '../services/whatsapp_service.dart';
 import '../theme/brand.dart';
 import '../widgets/text_scale.dart';
@@ -17,7 +20,9 @@ import '../widgets/skeleton.dart';
 import '../widgets/state_view.dart';
 import '../widgets/wa_ui.dart';
 import 'whatsapp_blacklist_screen.dart';
+import 'whatsapp_contact_import_screen.dart';
 import 'whatsapp_contact_sheet.dart';
+import 'whatsapp_tags_screen.dart';
 import 'whatsapp_inbox_screen.dart' show shortWhen;
 
 enum _Filter { all, hot, blocked, optedOut }
@@ -25,7 +30,23 @@ enum _Filter { all, hot, blocked, optedOut }
 /// Contacts: search, quick filters (all, hot, blocked, opted out), add, and a
 /// detail sheet to edit, block or delete. Blocked numbers have their own page.
 class WhatsAppContactsScreen extends StatefulWidget {
-  const WhatsAppContactsScreen({super.key, this.embedded = false});
+  const WhatsAppContactsScreen({
+    super.key,
+    this.embedded = false,
+    this.fetchPage,
+    this.loadTags,
+  });
+
+  /// The server calls; replaceable in tests.
+  final Future<WaContactPage> Function({
+    String search,
+    bool hot,
+    bool blocked,
+    bool optedOut,
+    int page,
+  })?
+  fetchPage;
+  final Future<List<WaTag>> Function()? loadTags;
 
   /// Inside the WhatsApp tabs: no AppBar (the shell has the top bar) and no
   /// second offline banner. The title and the "Blocked numbers" button move
@@ -48,6 +69,9 @@ class _WhatsAppContactsScreenState extends State<WhatsAppContactsScreen> {
   bool _loading = true;
   bool _loadingMore = false;
   _Filter _filter = _Filter.all;
+
+  /// A tag chosen to narrow the list (null: every tag).
+  String? _tag;
   Object? _error;
   int _generation = 0;
 
@@ -68,13 +92,16 @@ class _WhatsAppContactsScreenState extends State<WhatsAppContactsScreen> {
     super.dispose();
   }
 
-  Future<WaContactPage> _fetch(int page) => WhatsAppService.contacts(
-    search: _search.text.trim(),
-    hot: _filter == _Filter.hot,
-    blocked: _filter == _Filter.blocked,
-    optedOut: _filter == _Filter.optedOut,
-    page: page,
-  );
+  /// The server's tag filter works on a list that is never filled in, so a
+  /// tag is looked up as a search word and then matched exactly here.
+  Future<WaContactPage> _fetch(int page) =>
+      (widget.fetchPage ?? WhatsAppService.contacts)(
+        search: _tag ?? _search.text.trim(),
+        hot: _filter == _Filter.hot,
+        blocked: _filter == _Filter.blocked,
+        optedOut: _filter == _Filter.optedOut,
+        page: page,
+      );
 
   Future<void> _load() async {
     final gen = ++_generation;
@@ -89,6 +116,7 @@ class _WhatsAppContactsScreenState extends State<WhatsAppContactsScreen> {
         _error = null;
         _loading = false;
       });
+      _fillIfShort();
     } catch (e) {
       if (!mounted || gen != _generation) return;
       setState(() {
@@ -118,6 +146,34 @@ class _WhatsAppContactsScreenState extends State<WhatsAppContactsScreen> {
     }
   }
 
+  /// What is shown. With a tag chosen, only people who have exactly that tag
+  /// (the server also returns names that merely contain the word), and the
+  /// typed search narrows the loaded people by name, number or email.
+  List<WaContactRecord> get _visible {
+    final tag = _tag;
+    if (tag == null) return _items;
+    final q = _search.text.trim().toLowerCase();
+    return [
+      for (final c in _items)
+        if (hasTag(c.tags, tag) &&
+            (q.isEmpty ||
+                c.name.toLowerCase().contains(q) ||
+                c.phone.contains(q) ||
+                c.email.toLowerCase().contains(q)))
+          c,
+    ];
+  }
+
+  /// With a tag chosen the list can come out short; keep reading pages until
+  /// the screen has something to show.
+  void _fillIfShort() {
+    if (_tag != null && _visible.length < 12 && _hasMore && !_loadingMore) {
+      _loadMore().then((_) {
+        if (mounted) _fillIfShort();
+      });
+    }
+  }
+
   void _restart() {
     setState(() => _loading = true);
     _load();
@@ -143,6 +199,108 @@ class _WhatsAppContactsScreenState extends State<WhatsAppContactsScreen> {
     _load();
   }
 
+  Future<void> _openImport() async {
+    final message = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const WhatsAppContactImportScreen()),
+    );
+    if (message == null || !mounted) return;
+    _snack(message);
+    _load();
+  }
+
+  Future<void> _openTags() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => WhatsAppTagsScreen(loadTags: widget.loadTags),
+      ),
+    );
+  }
+
+  Future<void> _pickTag() async {
+    List<WaTag> tags;
+    try {
+      tags = await (widget.loadTags ?? WhatsAppService.tags)();
+    } catch (e) {
+      _snack(errorLine(e));
+      return;
+    }
+    if (!mounted) return;
+    final choice = await showAppSheet<({String? tag})>(
+      context,
+      title: 'Show contacts with the tag',
+      child: Builder(
+        builder: (ctx) => Column(
+          children: [
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.all_inclusive_rounded),
+              title: const Text('All tags'),
+              trailing: _tag == null
+                  ? const Icon(Icons.check_rounded, color: brand)
+                  : null,
+              onTap: () => Navigator.pop(ctx, (tag: null)),
+            ),
+            if (tags.isEmpty)
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(
+                  'No tags yet. Tag a contact and it shows up here.',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 13,
+                    color: muted,
+                  ),
+                ),
+              ),
+            for (final t in tags)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.sell_outlined),
+                title: Text(
+                  t.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: _tag?.toLowerCase() == t.name.toLowerCase()
+                    ? const Icon(Icons.check_rounded, color: brand)
+                    : null,
+                onTap: () => Navigator.pop(ctx, (tag: t.name)),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (choice == null || !mounted || choice.tag == _tag) return;
+    setState(() => _tag = choice.tag);
+    _restart();
+  }
+
+  Widget _menu() {
+    final canImport = navAllowed(
+      Session.current,
+      const NavRule(perm: 'contacts.import'),
+    );
+    return PopupMenuButton<String>(
+      tooltip: 'More',
+      icon: const Icon(Icons.more_vert_rounded),
+      onSelected: (v) {
+        switch (v) {
+          case 'import':
+            _openImport();
+          case 'tags':
+            _openTags();
+          case 'blocked':
+            _openBlocked();
+        }
+      },
+      itemBuilder: (_) => [
+        if (canImport)
+          const PopupMenuItem(value: 'import', child: Text('Import contacts')),
+        const PopupMenuItem(value: 'tags', child: Text('Tags')),
+        const PopupMenuItem(value: 'blocked', child: Text('Blocked numbers')),
+      ],
+    );
+  }
+
   Future<void> _openBlocked() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(builder: (_) => const WhatsAppBlacklistScreen()),
@@ -151,6 +309,15 @@ class _WhatsAppContactsScreenState extends State<WhatsAppContactsScreen> {
 
   /// What to say when there is nothing to list, for each search and filter.
   Widget _empty() {
+    if (_tag != null) {
+      return StateView(
+        icon: Icons.sell_outlined,
+        title: 'Nobody has the tag "$_tag"',
+        text: _search.text.trim().isEmpty
+            ? 'Tag a contact with it and they show up here.'
+            : 'Try a different name or number, or choose All tags.',
+      );
+    }
     if (_search.text.trim().isNotEmpty) {
       return const StateView(
         icon: Icons.search_off_rounded,
@@ -189,6 +356,7 @@ class _WhatsAppContactsScreenState extends State<WhatsAppContactsScreen> {
 
   Widget _body() {
     final error = _error;
+    final shown = _visible;
     if (_loading && _items.isEmpty) {
       return const SkeletonList(count: 6, itemHeight: 96, headerHeight: null);
     }
@@ -213,7 +381,7 @@ class _WhatsAppContactsScreenState extends State<WhatsAppContactsScreen> {
     return RefreshIndicator(
       color: brand,
       onRefresh: _load,
-      child: _items.isEmpty
+      child: shown.isEmpty
           ? ListView(
               physics: const AlwaysScrollableScrollPhysics(),
               children: [_empty()],
@@ -222,9 +390,9 @@ class _WhatsAppContactsScreenState extends State<WhatsAppContactsScreen> {
               controller: _scroll,
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
-              itemCount: _items.length + (_loadingMore ? 1 : 0),
+              itemCount: shown.length + (_loadingMore ? 1 : 0),
               itemBuilder: (_, i) {
-                if (i >= _items.length) {
+                if (i >= shown.length) {
                   return const Padding(
                     padding: EdgeInsets.all(16),
                     child: Center(
@@ -236,13 +404,55 @@ class _WhatsAppContactsScreenState extends State<WhatsAppContactsScreen> {
                     ),
                   );
                 }
-                final c = _items[i];
+                final c = shown[i];
                 return FadeIn(
                   delay: i < 8 ? i * 30 : 0,
                   child: _ContactTile(contact: c, onTap: () => _openSheet(c)),
                 );
               },
             ),
+    );
+  }
+
+  Widget _searchField() {
+    return TextField(
+      controller: _search,
+      textInputAction: TextInputAction.search,
+      onChanged: (_) {
+        if (_tag != null) {
+          // The tag is looked up on the server; the typed words narrow what is
+          // already loaded.
+          setState(() {});
+          return;
+        }
+        _debounce?.cancel();
+        _debounce = Timer(const Duration(milliseconds: 450), _restart);
+      },
+      decoration: InputDecoration(
+        hintText: 'Search name, number, email or tag',
+        prefixIcon: const Icon(Icons.search_rounded),
+        suffixIcon: _search.text.isEmpty
+            ? null
+            : IconButton(
+                tooltip: 'Clear search',
+                icon: const Icon(Icons.close_rounded),
+                onPressed: () {
+                  _search.clear();
+                  if (_tag != null) {
+                    setState(() {});
+                  } else {
+                    _restart();
+                  }
+                },
+              ),
+        filled: true,
+        fillColor: Colors.white,
+        contentPadding: EdgeInsets.zero,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: BorderSide.none,
+        ),
+      ),
     );
   }
 
@@ -254,7 +464,7 @@ class _WhatsAppContactsScreenState extends State<WhatsAppContactsScreen> {
       _Filter.blocked: 'Blocked',
       _Filter.optedOut: 'Opted out',
     };
-    final title = _loading || _error != null
+    final title = _loading || _error != null || _tag != null
         ? 'Contacts'
         : 'Contacts ($_total)';
     return Scaffold(
@@ -272,13 +482,7 @@ class _WhatsAppContactsScreenState extends State<WhatsAppContactsScreen> {
               backgroundColor: Colors.white,
               surfaceTintColor: Colors.transparent,
               foregroundColor: ink,
-              actions: [
-                IconButton(
-                  tooltip: 'Blocked numbers',
-                  icon: const Icon(Icons.block_rounded),
-                  onPressed: _openBlocked,
-                ),
-              ],
+              actions: [_menu()],
             ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _openSheet(null),
@@ -307,47 +511,23 @@ class _WhatsAppContactsScreenState extends State<WhatsAppContactsScreen> {
                         ),
                       ),
                     ),
-                    IconButton(
-                      tooltip: 'Blocked numbers',
-                      icon: const Icon(Icons.block_rounded),
-                      onPressed: _openBlocked,
-                    ),
+                    _menu(),
                   ],
                 ),
               ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-              child: TextField(
-                controller: _search,
-                textInputAction: TextInputAction.search,
-                onChanged: (_) {
-                  _debounce?.cancel();
-                  _debounce = Timer(
-                    const Duration(milliseconds: 450),
-                    _restart,
-                  );
-                },
-                decoration: InputDecoration(
-                  hintText: 'Search name, number, email or tag',
-                  prefixIcon: const Icon(Icons.search_rounded),
-                  suffixIcon: _search.text.isEmpty
-                      ? null
-                      : IconButton(
-                          tooltip: 'Clear search',
-                          icon: const Icon(Icons.close_rounded),
-                          onPressed: () {
-                            _search.clear();
-                            _restart();
-                          },
-                        ),
-                  filled: true,
-                  fillColor: Colors.white,
-                  contentPadding: EdgeInsets.zero,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    borderSide: BorderSide.none,
+              child: Row(
+                children: [
+                  Expanded(child: _searchField()),
+                  IconButton(
+                    tooltip: 'Filter by tag',
+                    isSelected: _tag != null,
+                    icon: const Icon(Icons.sell_outlined),
+                    selectedIcon: const Icon(Icons.sell_rounded, color: brand),
+                    onPressed: _pickTag,
                   ),
-                ),
+                ],
               ),
             ),
             SizedBox(
@@ -359,6 +539,21 @@ class _WhatsAppContactsScreenState extends State<WhatsAppContactsScreen> {
                   vertical: 6,
                 ),
                 children: [
+                  if (_tag != null)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: InputChip(
+                        avatar: const Icon(Icons.sell_outlined, size: 16),
+                        label: Text('Tag: $_tag'),
+                        selected: true,
+                        onPressed: _pickTag,
+                        onDeleted: () {
+                          setState(() => _tag = null);
+                          _restart();
+                        },
+                        deleteButtonTooltipMessage: 'Remove tag filter',
+                      ),
+                    ),
                   for (final f in _Filter.values)
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
