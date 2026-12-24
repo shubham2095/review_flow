@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -8,13 +10,35 @@ import '../theme/brand.dart';
 import '../widgets/count_up.dart';
 import '../widgets/date_format.dart';
 import '../widgets/fade_in.dart';
+import '../widgets/receipt_sheet.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/state_view.dart';
 
 /// Your plan, AI credits and payment history: details only. The app never
 /// sells or renews anything, so there are no buy buttons or links here.
+class BillingActions {
+  const BillingActions({
+    this.subscription = AccountService.subscription,
+    this.credits = AccountService.credits,
+    this.invoices = AccountService.invoices,
+  });
+
+  final Future<SubscriptionInfo?> Function() subscription;
+  final Future<CreditsInfo> Function() credits;
+  final Future<List<BillingInvoice>> Function() invoices;
+}
+
 class BillingScreen extends StatefulWidget {
-  const BillingScreen({super.key});
+  const BillingScreen({
+    super.key,
+    this.actions = const BillingActions(),
+    this.onShareReceipt,
+  });
+
+  final BillingActions actions;
+
+  /// Replaces the PDF and share sheet (tests).
+  final Future<void> Function(Uint8List png, String number)? onShareReceipt;
 
   @override
   State<BillingScreen> createState() => _BillingScreenState();
@@ -47,9 +71,9 @@ class _BillingScreenState extends State<BillingScreen> {
   Future<void> _load() async {
     _error = null;
     final results = await Future.wait([
-      _safe(AccountService.subscription),
-      _safe(AccountService.credits),
-      _safe(AccountService.invoices),
+      _safe(widget.actions.subscription),
+      _safe(widget.actions.credits),
+      _safe(widget.actions.invoices),
     ]);
     if (!mounted) return;
     setState(() {
@@ -127,7 +151,16 @@ class _BillingScreenState extends State<BillingScreen> {
                     if (_invoices.isNotEmpty) ...[
                       const _Title('Payment history'),
                       for (final inv in _invoices)
-                        BillingInvoiceRow(invoice: inv),
+                        BillingInvoiceRow(
+                          invoice: inv,
+                          onTap: inv.receipt == null
+                              ? null
+                              : () => showReceipt(
+                                  context,
+                                  inv,
+                                  onShare: widget.onShareReceipt,
+                                ),
+                        ),
                     ],
                   ],
                 ],
@@ -313,6 +346,7 @@ class _CreditsCard extends StatelessWidget {
     final allowance = credits.allowance <= 0 ? 1 : credits.allowance;
     final ratio = (credits.balance / allowance).clamp(0.0, 1.0);
     final recent = credits.ledger.take(6).toList();
+    final costs = credits.costs.entries.toList();
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -324,14 +358,18 @@ class _CreditsCard extends StatelessWidget {
             children: [
               const Icon(Icons.bolt_rounded, color: star),
               const SizedBox(width: 8),
-              Text(
-                'AI credits',
-                style: GoogleFonts.plusJakartaSans(
-                  fontWeight: FontWeight.w800,
-                  color: ink,
+              Expanded(
+                child: Text(
+                  'AI credits',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontWeight: FontWeight.w800,
+                    color: ink,
+                  ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
               CountUp(
                 value: credits.balance,
                 style: GoogleFonts.plusJakartaSans(
@@ -405,7 +443,7 @@ class _CreditsCard extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        e.description,
+                        e.title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: GoogleFonts.plusJakartaSans(
@@ -425,6 +463,18 @@ class _CreditsCard extends StatelessWidget {
                   ],
                 ),
               ),
+            if (credits.ledger.length > recent.length)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: () => showCreditActivity(context, credits.ledger),
+                  child: Text('See all ${credits.ledger.length} activities'),
+                ),
+              ),
+          ],
+          if (costs.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            _CostList(costs: costs),
           ],
         ],
       ),
@@ -433,89 +483,263 @@ class _CreditsCard extends StatelessWidget {
 }
 
 class BillingInvoiceRow extends StatelessWidget {
-  const BillingInvoiceRow({super.key, required this.invoice});
+  const BillingInvoiceRow({super.key, required this.invoice, this.onTap});
 
   final BillingInvoice invoice;
+
+  /// Opens the receipt.
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final color = _statusColor(invoice.status);
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
-      decoration: cardDecoration(),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  invoice.number,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontWeight: FontWeight.w700,
-                    color: ink,
+    return Semantics(
+      button: onTap != null,
+      hint: onTap == null ? null : 'Opens the receipt',
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        decoration: cardDecoration(),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(20),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(20),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          invoice.number,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontWeight: FontWeight.w700,
+                            color: ink,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          invoice.issuedAt == null
+                              ? ''
+                              : fmtDate(invoice.issuedAt!),
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 11.5,
+                            color: muted,
+                          ),
+                        ),
+                        // What was bought and for how long (the real duration, never
+                        // "monthly" for a 6 month purchase).
+                        if (invoice.planLine.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              invoice.planLine,
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: inkSoft,
+                              ),
+                            ),
+                          ),
+                        if (invoice.periodStart != null &&
+                            invoice.periodEnd != null)
+                          Text(
+                            '${fmtDate(invoice.periodStart!)} to '
+                            '${fmtDate(invoice.periodEnd!)}',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 11.5,
+                              color: muted,
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  invoice.issuedAt == null ? '' : fmtDate(invoice.issuedAt!),
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 11.5,
-                    color: muted,
-                  ),
-                ),
-                // What was bought and for how long (the real duration, never
-                // "monthly" for a 6 month purchase).
-                if (invoice.planLine.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      invoice.planLine,
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: inkSoft,
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        invoice.total,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontWeight: FontWeight.w800,
+                          color: ink,
+                        ),
                       ),
-                    ),
+                      const SizedBox(height: 2),
+                      Text(
+                        invoice.status.toUpperCase(),
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          color: color,
+                        ),
+                      ),
+                    ],
                   ),
-                if (invoice.periodStart != null && invoice.periodEnd != null)
-                  Text(
-                    '${fmtDate(invoice.periodStart!)} to '
-                    '${fmtDate(invoice.periodEnd!)}',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 11.5,
-                      color: muted,
-                    ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                invoice.total,
-                style: GoogleFonts.plusJakartaSans(
-                  fontWeight: FontWeight.w800,
-                  color: ink,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                invoice.status.toUpperCase(),
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w800,
-                  color: color,
-                ),
-              ),
-            ],
-          ),
-        ],
+        ),
       ),
     );
   }
+}
+
+/// What one use of each AI action costs, folded away until asked for.
+class _CostList extends StatefulWidget {
+  const _CostList({required this.costs});
+
+  final List<MapEntry<String, int>> costs;
+
+  @override
+  State<_CostList> createState() => _CostListState();
+}
+
+class _CostListState extends State<_CostList> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => setState(() => _open = !_open),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Credits each AI action costs',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                      color: ink,
+                    ),
+                  ),
+                ),
+                Icon(
+                  _open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                  color: muted,
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_open)
+          for (final e in widget.costs)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      creditActionLabel(e.key),
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 12.5,
+                        color: muted,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    e.value == 1 ? '1 credit' : '${e.value} credits',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12.5,
+                      color: ink,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+      ],
+    );
+  }
+}
+
+/// Every credit in and out the server remembers (the last 50).
+Future<void> showCreditActivity(
+  BuildContext context,
+  List<CreditEntry> ledger,
+) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    backgroundColor: surface,
+    builder: (ctx) => SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(ctx).height * 0.8,
+        ),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          shrinkWrap: true,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Text(
+                'Credit activity',
+                style: GoogleFonts.plusJakartaSans(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 17,
+                  color: ink,
+                ),
+              ),
+            ),
+            for (final e in ledger)
+              Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(12),
+                decoration: cardDecoration(),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            e.title,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                              color: ink,
+                            ),
+                          ),
+                          Text(
+                            [
+                              if (e.at != null) fmtDateTime(e.at!),
+                              'Balance ${e.balanceAfter}',
+                            ].join('  ·  '),
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 11.5,
+                              color: muted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      e.delta > 0 ? '+${e.delta}' : '${e.delta}',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 14,
+                        color: e.delta > 0 ? good : ink,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

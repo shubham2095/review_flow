@@ -1,4 +1,5 @@
 import 'gbp_models.dart';
+import 'receipt_models.dart';
 
 class AutomationSettings {
   AutomationSettings({
@@ -153,6 +154,7 @@ class CreditEntry {
     required this.description,
     required this.balanceAfter,
     this.at,
+    this.action = '',
   });
 
   factory CreditEntry.fromJson(Map<String, dynamic> j) => CreditEntry(
@@ -162,7 +164,20 @@ class CreditEntry {
         : asStr(j['description']),
     balanceAfter: asInt(j['balance_after']),
     at: asDate(j['at']),
+    action: asStr(j['action']),
   );
+
+  /// What the server calls the action (ai_chat, topup, ...).
+  final String action;
+
+  /// What this line says in words: the action's name, then the detail the
+  /// server wrote when it adds something.
+  String get title {
+    final label = creditActionLabel(action);
+    if (action.isEmpty) return description;
+    if (description.isEmpty || description == action) return label;
+    return '$label · $description';
+  }
 
   final int delta;
   final String description;
@@ -176,6 +191,7 @@ class CreditsInfo {
     required this.allowance,
     required this.ledger,
     this.resetAt,
+    this.costs = const {},
   });
 
   factory CreditsInfo.fromJson(Map<String, dynamic> j) => CreditsInfo(
@@ -183,12 +199,40 @@ class CreditsInfo {
     allowance: asInt(j['allowance']),
     resetAt: asDate(j['reset_at']),
     ledger: asMaps(j['ledger']).map(CreditEntry.fromJson).toList(),
+    costs: {for (final e in asMap(j['costs']).entries) e.key: asInt(e.value)},
   );
 
   final int balance;
   final int allowance;
   final DateTime? resetAt;
   final List<CreditEntry> ledger;
+
+  /// Credits one use of each AI action costs (action name to credits).
+  final Map<String, int> costs;
+}
+
+/// The words for an action name from the credits ledger and the cost list.
+String creditActionLabel(String action) {
+  const labels = {
+    'ai_chat': 'AI assistant reply',
+    'ai_review_reply': 'AI review reply',
+    'ai_caption': 'AI caption',
+    'ai_keyword_gen': 'Keyword ideas',
+    'ai_rank_check': 'Rank check',
+    'ai_competitor': 'Competitor analysis',
+    'ai_audit': 'Google audit',
+    'ai_optimize': 'One-click optimize',
+    'ai_media_generate': 'AI image',
+    'topup': 'Top-up',
+    'admin_topup': 'Top-up by Eydia',
+    'monthly_reset': 'Plan credits',
+    'plan_credits': 'Plan credits',
+    'purchase': 'Credit pack',
+  };
+  final known = labels[action];
+  if (known != null) return known;
+  final words = action.replaceAll('_', ' ').trim();
+  return words.isEmpty ? '' : words[0].toUpperCase() + words.substring(1);
 }
 
 /// "1 month", "6 months", "1 year", "2 years" from a count of months: the same
@@ -238,6 +282,7 @@ class BillingInvoice {
     this.duration = '',
     this.periodStart,
     this.periodEnd,
+    this.receipt,
   });
 
   factory BillingInvoice.fromJson(Map<String, dynamic> j) {
@@ -247,6 +292,12 @@ class BillingInvoice {
         : asInt(meta['billing_months']);
     final start = asDate(meta['period_start']);
     final end = asDate(meta['period_end']);
+    final duration = invoiceDuration(
+      months: months,
+      start: start,
+      end: end,
+      label: asStr(meta['billing_period']),
+    );
     return BillingInvoice(
       number: asStr(j['number']),
       status: asStr(j['status']),
@@ -254,14 +305,10 @@ class BillingInvoice {
       issuedAt: asDate(j['issued_at']),
       paidAt: asDate(j['paid_at']),
       planName: asStr(meta['plan_name']),
-      duration: invoiceDuration(
-        months: months,
-        start: start,
-        end: end,
-        label: asStr(meta['billing_period']),
-      ),
+      duration: duration,
       periodStart: start,
       periodEnd: end,
+      receipt: Receipt.fromJson(j, duration: duration),
     );
   }
 
@@ -280,6 +327,9 @@ class BillingInvoice {
   /// The dates the purchase covers.
   final DateTime? periodStart;
   final DateTime? periodEnd;
+
+  /// Everything the receipt shows (seller, customer, lines, GST).
+  final Receipt? receipt;
 
   /// "Growth plan, 6 months", or whatever part is known.
   String get planLine {
@@ -303,6 +353,7 @@ class SupportTicket {
     this.adminReply,
     this.createdAt,
     this.repliedAt,
+    this.resolvedAt,
     this.userName,
     this.userEmail,
     this.tenantName,
@@ -319,6 +370,7 @@ class SupportTicket {
     adminReply: j['admin_reply']?.toString(),
     createdAt: asDate(j['created_at']),
     repliedAt: asDate(j['replied_at']),
+    resolvedAt: asDate(j['resolved_at']),
     userName: j['user_name']?.toString(),
     userEmail: j['user_email']?.toString(),
     tenantName: j['tenant_name']?.toString(),
@@ -334,6 +386,7 @@ class SupportTicket {
   final String? adminReply;
   final DateTime? createdAt;
   final DateTime? repliedAt;
+  final DateTime? resolvedAt;
 
   /// Only filled for the super admin ticket list.
   final String? userName;
@@ -341,4 +394,32 @@ class SupportTicket {
   final String? tenantName;
 
   bool get hasReply => (adminReply ?? '').trim().isNotEmpty;
+}
+
+/// One page of tickets and where it sits in the whole list.
+class TicketPage {
+  const TicketPage({
+    required this.tickets,
+    this.page = 1,
+    this.lastPage = 1,
+    this.total = 0,
+  });
+
+  factory TicketPage.fromJson(Map<String, dynamic> j) {
+    final meta = asMap(j['meta']);
+    final tickets = asMaps(j['tickets']).map(SupportTicket.fromJson).toList();
+    return TicketPage(
+      tickets: tickets,
+      page: asInt(meta['current_page']) == 0 ? 1 : asInt(meta['current_page']),
+      lastPage: asInt(meta['last_page']) == 0 ? 1 : asInt(meta['last_page']),
+      total: meta['total'] == null ? tickets.length : asInt(meta['total']),
+    );
+  }
+
+  final List<SupportTicket> tickets;
+  final int page;
+  final int lastPage;
+  final int total;
+
+  bool get hasMore => page < lastPage;
 }
