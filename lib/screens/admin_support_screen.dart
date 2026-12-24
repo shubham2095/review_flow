@@ -10,14 +10,37 @@ import '../theme/brand.dart';
 import '../widgets/admin_ui.dart';
 import '../widgets/date_format.dart';
 import '../widgets/fade_in.dart';
+import '../widgets/ticket_ui.dart';
 
-const _statuses = ['open', 'in_progress', 'resolved', 'closed'];
+const _statuses = kTicketStatuses;
 
 String _statusLabel(String s) => s.replaceAll('_', ' ');
 
+/// What the admin ticket list asks the server. Tests give their own.
+class AdminTicketActions {
+  const AdminTicketActions({
+    this.list = AdminService.tickets,
+    this.reply = AdminService.replyToTicket,
+  });
+
+  final Future<TicketPage> Function({String? status, String search, int page})
+  list;
+  final Future<SupportTicket> Function(
+    String id, {
+    required String reply,
+    required String status,
+  })
+  reply;
+}
+
 /// Tickets from every company. Reply and set the status.
 class AdminSupportScreen extends StatefulWidget {
-  const AdminSupportScreen({super.key});
+  const AdminSupportScreen({
+    super.key,
+    this.actions = const AdminTicketActions(),
+  });
+
+  final AdminTicketActions actions;
 
   @override
   State<AdminSupportScreen> createState() => _AdminSupportScreenState();
@@ -26,8 +49,12 @@ class AdminSupportScreen extends StatefulWidget {
 class _AdminSupportScreenState extends State<AdminSupportScreen> {
   List<SupportTicket> _tickets = [];
   bool _loading = true;
+  bool _loadingMore = false;
   String? _error;
   String? _filter;
+  int _page = 1;
+  int _lastPage = 1;
+  int _total = 0;
   final _search = TextEditingController();
   Timer? _debounce;
 
@@ -51,14 +78,19 @@ class _AdminSupportScreenState extends State<AdminSupportScreen> {
   Future<void> _load() async {
     final gen = ++_generation;
     try {
-      final t = await AdminService.tickets(
+      final p = await widget.actions.list(
         status: _filter,
         search: _search.text,
+        page: 1,
       );
       if (!mounted || gen != _generation) return;
       setState(() {
-        _tickets = t;
+        _tickets = p.tickets;
+        _page = p.page;
+        _lastPage = p.lastPage;
+        _total = p.total;
         _error = null;
+        _loadingMore = false;
       });
     } catch (e) {
       if (mounted && gen == _generation) {
@@ -66,6 +98,36 @@ class _AdminSupportScreenState extends State<AdminSupportScreen> {
       }
     } finally {
       if (mounted && gen == _generation) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_loadingMore || _page >= _lastPage) return;
+    final gen = _generation;
+    setState(() => _loadingMore = true);
+    try {
+      final p = await widget.actions.list(
+        status: _filter,
+        search: _search.text,
+        page: _page + 1,
+      );
+      if (!mounted || gen != _generation) return;
+      final known = {for (final t in _tickets) t.id};
+      setState(() {
+        _tickets = [
+          ..._tickets,
+          ...p.tickets.where((t) => !known.contains(t.id)),
+        ];
+        _page = p.page;
+        _lastPage = p.lastPage;
+        _total = p.total;
+      });
+    } catch (e) {
+      if (mounted && gen == _generation) {
+        NoticeScope.show(context, friendlyException(e).message);
+      }
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
     }
   }
 
@@ -91,7 +153,7 @@ class _AdminSupportScreenState extends State<AdminSupportScreen> {
   Future<void> _open(SupportTicket t) async {
     final updated = await showAdminSheet<SupportTicket>(
       context,
-      (_) => _TicketSheet(ticket: t),
+      (_) => _TicketSheet(ticket: t, reply: widget.actions.reply),
     );
     if (updated == null) return;
     if (mounted) {
@@ -212,6 +274,14 @@ class _AdminSupportScreenState extends State<AdminSupportScreen> {
                                     _statusLabel(_tickets[i].status),
                                     adminStatusColor(_tickets[i].status),
                                   ),
+                                  if (_tickets[i].priority == 'high' ||
+                                      _tickets[i].priority == 'urgent') ...[
+                                    const SizedBox(width: 6),
+                                    AdminBadge(
+                                      _tickets[i].priority,
+                                      ticketPriorityColor(_tickets[i].priority),
+                                    ),
+                                  ],
                                 ],
                               ),
                               const SizedBox(height: 6),
@@ -237,6 +307,13 @@ class _AdminSupportScreenState extends State<AdminSupportScreen> {
                     ),
                   ),
                 ),
+            if (!_loading && _error == null && _page < _lastPage)
+              LoadMoreButton(
+                shown: _tickets.length,
+                total: _total,
+                busy: _loadingMore,
+                onPressed: _loadMore,
+              ),
           ],
         ),
       ),
@@ -245,9 +322,15 @@ class _AdminSupportScreenState extends State<AdminSupportScreen> {
 }
 
 class _TicketSheet extends StatefulWidget {
-  const _TicketSheet({required this.ticket});
+  const _TicketSheet({required this.ticket, required this.reply});
 
   final SupportTicket ticket;
+  final Future<SupportTicket> Function(
+    String id, {
+    required String reply,
+    required String status,
+  })
+  reply;
 
   @override
   State<_TicketSheet> createState() => _TicketSheetState();
@@ -275,7 +358,7 @@ class _TicketSheetState extends State<_TicketSheet> {
     }
     setState(() => _busy = true);
     try {
-      final t = await AdminService.replyToTicket(
+      final t = await widget.reply(
         widget.ticket.id,
         reply: _reply.text.trim(),
         status: _status,
@@ -317,6 +400,23 @@ class _TicketSheetState extends State<_TicketSheet> {
                 ].join('  ·  '),
                 style: GoogleFonts.plusJakartaSans(fontSize: 12, color: muted),
               ),
+              const SizedBox(height: 6),
+              Text(
+                [
+                  t.ticketId,
+                  if (kTicketCategories[t.category] != null)
+                    kTicketCategories[t.category]!.$1,
+                  if (t.createdAt != null) fmtDateTime(t.createdAt!),
+                ].join('  ·  '),
+                style: GoogleFonts.plusJakartaSans(fontSize: 12, color: muted),
+              ),
+              if (t.priority.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: PriorityChip(t.priority),
+                ),
+              ],
               const SizedBox(height: 12),
               Text(
                 t.description,

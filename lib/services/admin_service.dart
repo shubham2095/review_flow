@@ -6,6 +6,9 @@ import '../models/admin_site_models.dart';
 import '../models/admin_team_models.dart';
 import '../models/gbp_models.dart';
 import 'api_service.dart';
+import 'support_paths.dart';
+
+export 'support_paths.dart' show supportTicketsPath;
 
 /// Super admin calls (/admin/* and the admin support list).
 class AdminService {
@@ -423,14 +426,15 @@ class AdminService {
 
   /// Tickets from every company. [search] matches the ticket number and the
   /// subject on the server.
-  static Future<List<SupportTicket>> tickets({
+  static Future<TicketPage> tickets({
     String? status,
     String search = '',
+    int page = 1,
   }) async {
     final res = await _api.get(
-      supportTicketsPath(status: status, search: search),
+      supportTicketsPath(status: status, search: search, page: page),
     );
-    return asMaps(res['tickets']).map(SupportTicket.fromJson).toList();
+    return TicketPage.fromJson(res);
   }
 
   static Future<SupportTicket> replyToTicket(
@@ -444,15 +448,4 @@ class AdminService {
     );
     return SupportTicket.fromJson(asMap(res['ticket']));
   }
-}
-
-/// The URL for the admin ticket list, with the status and search the server
-/// understands. Blank values are left out.
-String supportTicketsPath({String? status, String search = ''}) {
-  final q = <String, String>{
-    if (status != null && status.isNotEmpty) 'status': status,
-    if (search.trim().isNotEmpty) 'search': search.trim(),
-  };
-  if (q.isEmpty) return '/support/admin/all';
-  return '/support/admin/all?${Uri(queryParameters: q).query}';
 }

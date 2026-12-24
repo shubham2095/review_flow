@@ -16,16 +16,12 @@ import '../widgets/pressable.dart';
 import '../widgets/sheet_notice.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/state_view.dart';
+import '../widgets/ticket_ui.dart';
 
 const _supportEmail = 'support@eydia.in';
 const _draftKey = 'support_ticket';
 
-const _categories = {
-  'billing': ('Billing', Icons.receipt_long_rounded),
-  'technical': ('Technical', Icons.build_rounded),
-  'account': ('Account', Icons.person_rounded),
-  'other': ('Other', Icons.help_outline_rounded),
-};
+const _categories = kTicketCategories;
 
 Color _statusColor(String status) {
   switch (status) {
@@ -43,9 +39,31 @@ String _statusLabel(String status) => status.replaceAll('_', ' ');
 
 bool _isDone(String status) => status == 'resolved' || status == 'closed';
 
+/// What the support screen asks the server. Tests give their own.
+class SupportActions {
+  const SupportActions({
+    this.list = AccountService.tickets,
+    this.get = AccountService.ticket,
+    this.create = AccountService.createTicket,
+  });
+
+  final Future<TicketPage> Function({String? status, String search, int page})
+  list;
+  final Future<SupportTicket> Function(String id) get;
+  final Future<SupportTicket> Function({
+    required String subject,
+    required String description,
+    required String category,
+    String priority,
+  })
+  create;
+}
+
 /// Help and support: your tickets and a form to raise a new one.
 class SupportScreen extends StatefulWidget {
-  const SupportScreen({super.key});
+  const SupportScreen({super.key, this.actions = const SupportActions()});
+
+  final SupportActions actions;
 
   @override
   State<SupportScreen> createState() => _SupportScreenState();
@@ -54,7 +72,20 @@ class SupportScreen extends StatefulWidget {
 class _SupportScreenState extends State<SupportScreen> {
   List<SupportTicket> _tickets = [];
   bool _loading = true;
+  bool _loadingMore = false;
   String? _error;
+  String? _filter;
+  int _page = 1;
+  int _lastPage = 1;
+  int _total = 0;
+  final _search = TextEditingController();
+  Timer? _debounce;
+
+  /// Counts requests, so a slow answer to an old search never replaces a
+  /// newer one.
+  int _generation = 0;
+
+  bool get _filtered => _filter != null || _search.text.trim().isNotEmpty;
 
   @override
   void initState() {
@@ -62,35 +93,111 @@ class _SupportScreenState extends State<SupportScreen> {
     _load();
   }
 
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _search.dispose();
+    super.dispose();
+  }
+
+  /// Loads the first page again (after a search, a filter or a new ticket).
   Future<void> _load() async {
+    final gen = ++_generation;
     try {
-      final list = await AccountService.tickets();
-      if (!mounted) return;
+      final p = await widget.actions.list(
+        status: _filter,
+        search: _search.text,
+        page: 1,
+      );
+      if (!mounted || gen != _generation) return;
       setState(() {
-        _tickets = list;
+        _tickets = p.tickets;
+        _page = p.page;
+        _lastPage = p.lastPage;
+        _total = p.total;
         _error = null;
+        _loadingMore = false;
       });
     } catch (e) {
-      if (mounted) setState(() => _error = friendlyException(e).message);
+      if (mounted && gen == _generation) {
+        setState(() => _error = friendlyException(e).message);
+      }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && gen == _generation) setState(() => _loading = false);
     }
   }
 
+  Future<void> _loadMore() async {
+    if (_loadingMore || _page >= _lastPage) return;
+    final gen = _generation;
+    setState(() => _loadingMore = true);
+    try {
+      final p = await widget.actions.list(
+        status: _filter,
+        search: _search.text,
+        page: _page + 1,
+      );
+      if (!mounted || gen != _generation) return;
+      final known = {for (final t in _tickets) t.id};
+      setState(() {
+        _tickets = [
+          ..._tickets,
+          ...p.tickets.where((t) => !known.contains(t.id)),
+        ];
+        _page = p.page;
+        _lastPage = p.lastPage;
+        _total = p.total;
+      });
+    } catch (e) {
+      if (mounted && gen == _generation) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(friendlyException(e).message)));
+      }
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  /// Searches the server a moment after typing stops.
+  void _onSearch(String _) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 400), () {
+      if (!mounted) return;
+      setState(() => _loading = true);
+      _load();
+    });
+  }
+
+  void _setFilter(String? f) {
+    if (f == _filter) return;
+    setState(() {
+      _filter = f;
+      _loading = true;
+    });
+    _load();
+  }
+
   Future<void> _newTicket() async {
-    final created = await showModalBottomSheet<bool>(
+    final created = await showModalBottomSheet<SupportTicket>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
-      builder: (_) => const _NewTicketSheet(),
+      builder: (_) => _NewTicketSheet(create: widget.actions.create),
     );
-    if (created == true) {
+    if (created != null) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Ticket sent. We will reply here.')),
+          SnackBar(
+            content: Text(
+              created.ticketId.isEmpty
+                  ? 'Ticket sent. We will reply here.'
+                  : 'Ticket ${created.ticketId} sent. We will reply here.',
+            ),
+          ),
         );
       }
       await _load();
@@ -105,7 +212,7 @@ class _SupportScreenState extends State<SupportScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
-      builder: (_) => _TicketSheet(ticket: t),
+      builder: (_) => _TicketSheet(ticket: t, fetch: widget.actions.get),
     );
   }
 
@@ -136,6 +243,7 @@ class _SupportScreenState extends State<SupportScreen> {
       delay: (delay++ * 50).clamp(0, 400),
       child: _TicketCard(ticket: t, onTap: () => _open(t)),
     );
+    final hasAny = _tickets.isNotEmpty;
 
     return Scaffold(
       backgroundColor: surface,
@@ -150,41 +258,110 @@ class _SupportScreenState extends State<SupportScreen> {
       body: RefreshIndicator(
         color: brand,
         onRefresh: _load,
-        child: _loading
-            ? const SkeletonList(count: 4, itemHeight: 88)
-            : ListView(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-                physics: const AlwaysScrollableScrollPhysics(),
-                children: [
-                  if (_error != null && _tickets.isEmpty)
-                    StateView.error(
-                      title: 'Could not load tickets',
-                      text: _error!,
-                      onRetry: _load,
-                    )
-                  else if (_tickets.isEmpty)
-                    StateView(
-                      icon: Icons.support_agent_rounded,
-                      title: 'No tickets yet',
-                      text:
-                          'Having trouble? Raise a ticket and our team will reply here.',
-                      actionLabel: 'Raise a ticket',
-                      onAction: _newTicket,
-                    )
-                  else ...[
-                    if (open.isNotEmpty) ...[
-                      _GroupTitle('Open', open.length),
-                      for (final t in open) card(t),
-                    ],
-                    if (done.isNotEmpty) ...[
-                      _GroupTitle('Resolved', done.length),
-                      for (final t in done) card(t),
-                    ],
-                  ],
-                  const SizedBox(height: 8),
-                  _EmailCard(onTap: _emailSupport),
-                ],
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            // Searching is useful once there is something to search.
+            if (hasAny || _filtered) ...[
+              TextField(
+                controller: _search,
+                onChanged: _onSearch,
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(
+                  hintText: 'Search by ticket number or subject',
+                  prefixIcon: const Icon(Icons.search_rounded),
+                  filled: true,
+                  fillColor: Colors.white,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    borderSide: BorderSide.none,
+                  ),
+                  suffixIcon: _search.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Clear search',
+                          icon: const Icon(Icons.close_rounded),
+                          onPressed: () {
+                            _search.clear();
+                            _debounce?.cancel();
+                            setState(() => _loading = true);
+                            _load();
+                          },
+                        ),
+                ),
               ),
+              const SizedBox(height: 10),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final f in <String?>[null, ...kTicketStatuses])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(f == null ? 'All' : ticketStatusLabel(f)),
+                          selected: _filter == f,
+                          showCheckmark: false,
+                          onSelected: (_) => _setFilter(f),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+            ],
+            if (_loading)
+              const SizedBox(
+                height: 380,
+                child: SkeletonList(
+                  count: 4,
+                  itemHeight: 88,
+                  padding: EdgeInsets.zero,
+                ),
+              )
+            else if (_error != null && _tickets.isEmpty)
+              StateView.error(
+                title: 'Could not load tickets',
+                text: _error!,
+                onRetry: _load,
+              )
+            else if (_tickets.isEmpty && _filtered)
+              const StateView(
+                icon: Icons.search_off_rounded,
+                title: 'No tickets match',
+                text: 'Try a different search or status.',
+              )
+            else if (_tickets.isEmpty)
+              StateView(
+                icon: Icons.support_agent_rounded,
+                title: 'No tickets yet',
+                text:
+                    'Having trouble? Raise a ticket and our team will reply here.',
+                actionLabel: 'Raise a ticket',
+                onAction: _newTicket,
+              )
+            else ...[
+              if (open.isNotEmpty) ...[
+                _GroupTitle('Open', open.length),
+                for (final t in open) card(t),
+              ],
+              if (done.isNotEmpty) ...[
+                _GroupTitle('Resolved', done.length),
+                for (final t in done) card(t),
+              ],
+              if (_page < _lastPage)
+                LoadMoreButton(
+                  shown: _tickets.length,
+                  total: _total,
+                  busy: _loadingMore,
+                  onPressed: _loadMore,
+                ),
+            ],
+            const SizedBox(height: 8),
+            _EmailCard(onTap: _emailSupport),
+          ],
+        ),
       ),
     );
   }
@@ -275,6 +452,10 @@ class _TicketCard extends StatelessWidget {
                         color: muted,
                       ),
                     ),
+                    if (t.priority == 'high' || t.priority == 'urgent') ...[
+                      const SizedBox(height: 6),
+                      PriorityChip(t.priority),
+                    ],
                     if (t.hasReply) ...[
                       const SizedBox(height: 8),
                       Row(
@@ -285,12 +466,16 @@ class _TicketCard extends StatelessWidget {
                             color: good,
                           ),
                           const SizedBox(width: 6),
-                          Text(
-                            'Reply from support',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: good,
+                          Flexible(
+                            child: Text(
+                              'Reply from support',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: good,
+                              ),
                             ),
                           ),
                         ],
@@ -388,7 +573,15 @@ class _EmailCard extends StatelessWidget {
 }
 
 class _NewTicketSheet extends StatefulWidget {
-  const _NewTicketSheet();
+  const _NewTicketSheet({required this.create});
+
+  final Future<SupportTicket> Function({
+    required String subject,
+    required String description,
+    required String category,
+    String priority,
+  })
+  create;
 
   @override
   State<_NewTicketSheet> createState() => _NewTicketSheetState();
@@ -398,6 +591,7 @@ class _NewTicketSheetState extends State<_NewTicketSheet> {
   final _subject = TextEditingController();
   final _description = TextEditingController();
   String _category = 'technical';
+  String _priority = 'medium';
   bool _sending = false;
   bool _sent = false;
   Timer? _saveTimer;
@@ -426,8 +620,10 @@ class _NewTicketSheetState extends State<_NewTicketSheet> {
     _subject.text = subject;
     _description.text = description;
     final cat = d['category'] as String?;
+    final pri = d['priority'] as String?;
     setState(() {
       if (cat != null && _categories.containsKey(cat)) _category = cat;
+      if (pri != null && kTicketPriorities.contains(pri)) _priority = pri;
       _notice = 'Your unsent ticket was restored.';
       _noticeError = false;
     });
@@ -458,6 +654,7 @@ class _NewTicketSheetState extends State<_NewTicketSheet> {
         'subject': _subject.text,
         'description': _description.text,
         'category': _category,
+        'priority': _priority,
       });
     }
   }
@@ -495,15 +692,16 @@ class _NewTicketSheetState extends State<_NewTicketSheet> {
       _notice = null;
     });
     try {
-      await AccountService.createTicket(
+      final ticket = await widget.create(
         subject: subject,
         description: description,
         category: _category,
+        priority: _priority,
       );
       _sent = true;
       _saveTimer?.cancel();
       await LocalDraft.clear(_draftKey);
-      if (mounted) Navigator.of(context).pop(true);
+      if (mounted) Navigator.of(context).pop(ticket);
     } catch (e) {
       if (mounted) {
         HapticFeedback.lightImpact();
@@ -581,6 +779,34 @@ class _NewTicketSheetState extends State<_NewTicketSheet> {
                   ),
               ],
             ),
+            const SizedBox(height: 10),
+            Text(
+              'How urgent is it?',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: muted,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final p in kTicketPriorities)
+                  ChoiceChip(
+                    label: Text(ticketPriorityLabel(p)),
+                    selected: _priority == p,
+                    showCheckmark: false,
+                    onSelected: _sending
+                        ? null
+                        : (_) {
+                            setState(() => _priority = p);
+                            _scheduleSave();
+                          },
+                  ),
+              ],
+            ),
             const SizedBox(height: 12),
             TextField(
               controller: _subject,
@@ -625,14 +851,38 @@ class _NewTicketSheetState extends State<_NewTicketSheet> {
   }
 }
 
-class _TicketSheet extends StatelessWidget {
-  const _TicketSheet({required this.ticket});
+class _TicketSheet extends StatefulWidget {
+  const _TicketSheet({required this.ticket, required this.fetch});
 
   final SupportTicket ticket;
+  final Future<SupportTicket> Function(String id) fetch;
+
+  @override
+  State<_TicketSheet> createState() => _TicketSheetState();
+}
+
+class _TicketSheetState extends State<_TicketSheet> {
+  late SupportTicket t = widget.ticket;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  /// Opens with what the list had, then picks up a reply that came in since.
+  Future<void> _refresh() async {
+    try {
+      final fresh = await widget.fetch(widget.ticket.id);
+      if (mounted) setState(() => t = fresh);
+    } catch (_) {
+      // The list's copy stays on screen.
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final t = ticket;
+    final cat = _categories[t.category]?.$1;
     return SafeArea(
       child: ConstrainedBox(
         constraints: BoxConstraints(
@@ -666,7 +916,11 @@ class _TicketSheet extends StatelessWidget {
                 children: [
                   Flexible(
                     child: Text(
-                      '${t.ticketId}${t.createdAt == null ? '' : '  ·  ${fmtDate(t.createdAt!)}'}',
+                      [
+                        t.ticketId,
+                        ?cat,
+                        if (t.createdAt != null) fmtDate(t.createdAt!),
+                      ].join('  ·  '),
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 12,
                         color: muted,
@@ -696,6 +950,13 @@ class _TicketSheet extends StatelessWidget {
                   ),
                 ],
               ),
+              if (t.priority.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: PriorityChip(t.priority),
+                ),
+              ],
               const SizedBox(height: 10),
               _Bubble(label: 'You', text: t.description, color: brand),
               if (t.hasReply) ...[
@@ -723,6 +984,16 @@ class _TicketSheet extends StatelessWidget {
                       ),
                     ),
                   ],
+                ),
+              ],
+              if (_isDone(t.status) && t.resolvedAt != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  'Resolved on ${fmtDate(t.resolvedAt!)}',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 12.5,
+                    color: muted,
+                  ),
                 ),
               ],
             ],

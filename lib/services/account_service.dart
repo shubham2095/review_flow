@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../models/account_models.dart';
 import '../models/gbp_models.dart';
 import 'api_service.dart';
+import 'support_paths.dart';
 
 /// Automation, billing (read only), profile and support calls.
 class AccountService {
@@ -105,15 +106,34 @@ class AccountService {
 
   // ---- Support ----
 
-  static Future<List<SupportTicket>> tickets() async {
-    final res = await _api.get('/support');
-    return asMaps(res['tickets']).map(SupportTicket.fromJson).toList();
+  /// One page of this company's tickets (20 a page), newest first.
+  static Future<TicketPage> tickets({
+    String? status,
+    String search = '',
+    int page = 1,
+  }) async {
+    final res = await _api.get(
+      supportTicketsPath(
+        base: '/support',
+        status: status,
+        search: search,
+        page: page,
+      ),
+    );
+    return TicketPage.fromJson(res);
+  }
+
+  /// One ticket as the server has it now (a reply may have come in).
+  static Future<SupportTicket> ticket(String id) async {
+    final res = await _api.get('/support/$id');
+    return SupportTicket.fromJson(asMap(res['ticket']));
   }
 
   static Future<SupportTicket> createTicket({
     required String subject,
     required String description,
     required String category,
+    String priority = 'medium',
   }) async {
     final res = await _api.post(
       '/support',
@@ -121,6 +141,7 @@ class AccountService {
         'subject': subject,
         'description': description,
         'category': category,
+        'priority': priority,
       },
     );
     return SupportTicket.fromJson(asMap(res['ticket']));
