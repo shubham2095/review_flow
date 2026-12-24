@@ -36,6 +36,10 @@
 	<string>Eydia uses your photos so you can add pictures to your Google posts, business photos and profile.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Eydia uses the camera so you can take a photo for your Google posts, business photos and profile.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Eydia uses the microphone only while you record a voice message to send to a customer on WhatsApp.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Eydia uses your location only when you tap "Use my current location" to send your place to a customer on WhatsApp. It is not stored.</string>
 	<!-- Returns from the Google Business Profile connect page (eydia://gbp-connected). -->
 	<key>CFBundleURLTypes</key>
 	<array>

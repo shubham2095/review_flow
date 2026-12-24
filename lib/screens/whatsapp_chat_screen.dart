@@ -15,8 +15,10 @@ import '../models/agents_models.dart';
 import '../models/whatsapp_models.dart';
 import '../services/access_problem.dart';
 import '../services/api_service.dart';
+import '../services/device_location.dart';
 import '../services/nav_access.dart';
 import '../services/session.dart';
+import '../services/voice_recorder.dart';
 import '../services/wa_drafts.dart';
 import '../services/whatsapp_service.dart';
 import '../theme/brand.dart';
@@ -26,6 +28,8 @@ import '../widgets/location_tile.dart';
 import '../widgets/offline_banner.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/state_view.dart';
+import '../widgets/voice_bubble.dart';
+import '../widgets/voice_recorder_bar.dart';
 import '../widgets/wa_ui.dart';
 import 'message_info_sheet.dart';
 import 'send_location_sheet.dart';
@@ -95,9 +99,25 @@ bool _sameGroup(_ChatRow a, _ChatRow b) {
 /// One chat: messages oldest to newest (newest at the bottom), older ones load
 /// as you scroll up, new ones arrive on their own while the screen is open.
 class WhatsAppChatScreen extends StatefulWidget {
-  const WhatsAppChatScreen({super.key, required this.conversation});
+  const WhatsAppChatScreen({
+    super.key,
+    required this.conversation,
+    this.voice,
+    this.sendAudio,
+  });
 
   final WaConversation conversation;
+
+  /// The microphone recorder; replaceable in tests.
+  final VoiceRecordingController? voice;
+
+  /// Uploads a finished voice message; replaceable in tests.
+  final Future<WaMessage> Function(
+    String conversationId, {
+    required List<int> bytes,
+    required String filename,
+  })?
+  sendAudio;
 
   @override
   State<WhatsAppChatScreen> createState() => _WhatsAppChatScreenState();
@@ -108,6 +128,16 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
   final _scroll = ScrollController();
   final _input = TextEditingController();
   bool _sending = false;
+
+  /// Records voice messages. Made when the chat opens; the microphone is only
+  /// asked for when the mic button is pressed.
+  late final VoiceRecordingController _voice;
+
+  /// A voice message is being uploaded.
+  bool _voiceSending = false;
+
+  /// A recorded note the server did not accept, kept for "Try again".
+  VoiceClip? _unsentVoice;
   Timer? _poll;
   Timer? _windowTicker;
   Timer? _draftTimer;
@@ -137,6 +167,10 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _voice =
+        widget.voice ??
+        VoiceRecordingController(onLimit: () => _finishVoice(auto: true));
+    _voice.addListener(_onVoiceChanged);
     _scroll.addListener(_onScroll);
     _load();
     _poll = Timer.periodic(const Duration(seconds: 6), (_) => _refresh());
@@ -159,6 +193,9 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
     if (unsent.trim().isNotEmpty) WaDrafts.save(_userId, _c.id, unsent);
     _scroll.dispose();
     _input.dispose();
+    _voice.removeListener(_onVoiceChanged);
+    _voice.dispose();
+    _deleteClip(_unsentVoice);
     super.dispose();
   }
 
@@ -166,7 +203,128 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
     if (_foreground) _refresh();
+    // The phone stops giving the microphone to an app that is out of sight,
+    // so a note cannot go on recording in the background. Drop it, and say so.
+    if (state == AppLifecycleState.paused && _voice.recording) {
+      _voice.cancel();
+      _leftWhileRecording = true;
+    } else if (_foreground && _leftWhileRecording) {
+      _leftWhileRecording = false;
+      _snack('The recording was stopped because you left the app.');
+    }
   }
+
+  bool _leftWhileRecording = false;
+
+  // ---- Voice messages ---------------------------------------------------
+
+  void _onVoiceChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _deleteClip(VoiceClip? clip) {
+    if (clip == null) return;
+    try {
+      File(clip.path).delete();
+    } catch (_) {
+      // A leftover temp file is cleaned up by the phone.
+    }
+  }
+
+  Future<void> _startVoice() async {
+    if (_sending || _voiceSending || _voice.recording) return;
+    HapticFeedback.selectionClick();
+    final result = await _voice.start();
+    if (!mounted) return;
+    switch (result) {
+      case VoiceStart.started:
+        // A previous note that failed is replaced by this new one.
+        _deleteClip(_unsentVoice);
+        _unsentVoice = null;
+      case VoiceStart.permissionDenied:
+        showToast(
+          context,
+          'Allow the microphone for Eydia to send voice messages.',
+          actionLabel: 'Settings',
+          onAction: openPhoneSettings,
+        );
+      case VoiceStart.failed:
+        _snack('Could not start the microphone. Try again.');
+    }
+  }
+
+  Future<void> _cancelVoice() async {
+    await _voice.cancel();
+  }
+
+  Future<void> _finishVoice({bool auto = false}) async {
+    if (_voiceSending) return;
+    final clip = await _voice.finish();
+    if (!mounted) return;
+    if (clip == null) {
+      _snack('That was too short. Hold on a little longer and try again.');
+      return;
+    }
+    if (auto) {
+      _snack('Recording stopped at ${voiceClock(_voice.maxSeconds)}.');
+    }
+    await _sendVoice(clip);
+  }
+
+  Future<void> _sendVoice(VoiceClip clip) async {
+    setState(() {
+      _voiceSending = true;
+      _unsentVoice = clip;
+    });
+    try {
+      final file = File(clip.path);
+      final bytes = await file.readAsBytes();
+      if (bytes.isEmpty) {
+        throw const FormatException('empty');
+      }
+      if (bytes.length > _maxBytes) {
+        _deleteClip(clip);
+        _unsentVoice = null;
+        _snack('That voice message is too long to send. Record a shorter one.');
+        return;
+      }
+      final name = clip.path.split(RegExp(r'[\\/]')).last;
+      final send = widget.sendAudio ?? _defaultSendAudio;
+      _added(await send(_c.id, bytes: bytes, filename: name));
+      _deleteClip(clip);
+      _unsentVoice = null;
+    } on FormatException {
+      _deleteClip(clip);
+      _unsentVoice = null;
+      _snack('The recording came out empty. Check the microphone and retry.');
+    } catch (e) {
+      HapticFeedback.lightImpact();
+      if (mounted) {
+        showToast(
+          context,
+          errorLine(e),
+          actionLabel: 'Try again',
+          onAction: () {
+            final again = _unsentVoice;
+            if (again != null) _sendVoice(again);
+          },
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _voiceSending = false);
+    }
+  }
+
+  static Future<WaMessage> _defaultSendAudio(
+    String id, {
+    required List<int> bytes,
+    required String filename,
+  }) => WhatsAppService.sendMedia(
+    id,
+    bytes: bytes,
+    filename: filename,
+    mediaType: 'audio',
+  );
 
   Future<void> _restoreDraft() async {
     final saved = await WaDrafts.read(_userId, _c.id);
@@ -871,6 +1029,14 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
         ),
       );
     }
+    if (_voice.recording || _voiceSending) {
+      return VoiceRecorderBar(
+        controller: _voice,
+        sending: _voiceSending,
+        onSend: _finishVoice,
+        onCancel: _cancelVoice,
+      );
+    }
     return Container(
       color: Colors.white,
       padding: EdgeInsets.fromLTRB(4, 8, 8, 8 + bottom),
@@ -912,11 +1078,19 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
             ),
           ),
           const SizedBox(width: 6),
-          IconButton.filled(
-            tooltip: 'Send message',
-            onPressed: _input.text.trim().isEmpty ? null : _sendText,
-            icon: const Icon(Icons.send_rounded, size: 20),
-          ),
+          // Nothing typed: the button records a voice message instead.
+          if (_input.text.trim().isEmpty)
+            IconButton.filled(
+              tooltip: 'Record a voice message',
+              onPressed: _sending ? null : _startVoice,
+              icon: const Icon(Icons.mic_rounded, size: 22),
+            )
+          else
+            IconButton.filled(
+              tooltip: 'Send message',
+              onPressed: _sendText,
+              icon: const Icon(Icons.send_rounded, size: 20),
+            ),
         ],
       ),
     );
@@ -1588,6 +1762,15 @@ class _AttachmentView extends StatelessWidget {
               ),
             ),
           ),
+        ),
+      );
+    }
+    if (a.isAudio) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: VoiceBubble(
+          url: a.url,
+          onOpenExternally: () => _openExternal(context),
         ),
       );
     }

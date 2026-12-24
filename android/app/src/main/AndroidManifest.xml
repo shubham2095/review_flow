@@ -1,6 +1,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Voice messages in WhatsApp chats: asked only when the mic button is pressed. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- "Use my current location" when sending a place: asked only when that button is pressed. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Phones without a microphone or GPS can still install the app. -->
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
     <application
         android:label="Eydia"
         android:name="${applicationName}"

@@ -229,6 +229,9 @@ class WaAttachment {
   final String url;
 
   bool get isImage => type == 'image' || mime.startsWith('image/');
+
+  /// A voice message or other sound.
+  bool get isAudio => type == 'audio' || mime.startsWith('audio/');
 }
 
 class WaMessage {

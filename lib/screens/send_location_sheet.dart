@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../services/device_location.dart';
 import '../services/maps_link.dart';
 import '../theme/brand.dart';
 import '../widgets/gradient_button.dart';
@@ -23,10 +24,14 @@ class PickedLocation {
 }
 
 /// "Send a location": paste a Google Maps link or "lat, lng", add a name and
-/// address if wanted. The phone's own position is never read, so the app needs
-/// no location permission. Closes with a [PickedLocation], or null.
+/// address if wanted, or press "Use my current location" (the phone's position
+/// is read only then, after asking permission, and is not kept). Closes with a
+/// [PickedLocation], or null.
 class SendLocationSheet extends StatefulWidget {
-  const SendLocationSheet({super.key, this.resolve});
+  const SendLocationSheet({super.key, this.resolve, this.locate});
+
+  /// Reads the phone's position; replaceable in tests.
+  final Future<DevicePoint> Function()? locate;
 
   /// Follows a short Maps link; replaceable in tests.
   final Future<String?> Function(String url)? resolve;
@@ -40,7 +45,11 @@ class _SendLocationSheetState extends State<SendLocationSheet> {
   final _name = TextEditingController();
   final _address = TextEditingController();
   bool _busy = false;
+  bool _locating = false;
   String? _problem;
+
+  /// The location problem, when a phone setting could fix it.
+  LocationProblem? _locationProblem;
 
   /// A name found in the link, used when none is typed.
   String _linkName = '';
@@ -63,8 +72,40 @@ class _SendLocationSheetState extends State<SendLocationSheet> {
     });
   }
 
+  Future<void> _useCurrent() async {
+    if (_busy || _locating) return;
+    setState(() {
+      _locating = true;
+      _problem = null;
+      _locationProblem = null;
+    });
+    try {
+      final point = await (widget.locate ?? DeviceLocation.current)();
+      if (!mounted) return;
+      setState(() {
+        _link.text = point.text;
+        _locating = false;
+      });
+    } on LocationProblem catch (e) {
+      if (!mounted) return;
+      HapticFeedback.mediumImpact();
+      setState(() {
+        _locating = false;
+        _problem = e.message;
+        _locationProblem = e.canOpenSettings ? e : null;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _locating = false;
+        _problem =
+            'Could not read your location. Try again, or paste a Google Maps link instead.';
+      });
+    }
+  }
+
   Future<void> _send() async {
-    if (_busy) return;
+    if (_busy || _locating) return;
     final input = _link.text.trim();
     if (input.isEmpty) {
       setState(() => _problem = 'Paste a Google Maps link or the coordinates.');
@@ -113,14 +154,14 @@ class _SendLocationSheetState extends State<SendLocationSheet> {
     return AppSheet(
       title: 'Send a location',
       subtitle:
-          'Eydia does not use your phone\'s location. Share the place from '
-          'Google Maps: open it, tap Share, copy the link and paste it here.',
+          'Use your current location, or share a place from Google Maps: open '
+          'it, tap Share, copy the link and paste it here.',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           TextField(
             controller: _link,
-            enabled: !_busy,
+            enabled: !_busy && !_locating,
             keyboardType: TextInputType.url,
             minLines: 1,
             maxLines: 3,
@@ -142,7 +183,36 @@ class _SendLocationSheetState extends State<SendLocationSheet> {
                   ),
                 ),
           ),
-          const SizedBox(height: 12),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                TextButton.icon(
+                  onPressed: _busy || _locating ? null : _useCurrent,
+                  icon: _locating
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.my_location_rounded, size: 18),
+                  label: Text(
+                    _locating
+                        ? 'Finding your location'
+                        : 'Use my current location',
+                  ),
+                ),
+                if (_locationProblem != null)
+                  TextButton(
+                    onPressed: () =>
+                        DeviceLocation.openSettingsFor(_locationProblem!),
+                    child: const Text('Open settings'),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 4),
           TextField(
             controller: _name,
             enabled: !_busy,
