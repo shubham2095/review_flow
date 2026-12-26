@@ -45,3 +45,5 @@ app.*.map.json
 /android/app/release
 
 /.claude
+# Notes and plans stay on this computer, not in git
+*.md
