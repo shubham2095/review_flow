@@ -75,6 +75,10 @@ class _InsightsScreenState extends State<InsightsScreen> {
   bool _reloading = false;
   String? _error;
 
+  /// Counts the loads: an answer for an older location or period that arrives
+  /// after a newer request was made is ignored.
+  int _generation = 0;
+
   @override
   void initState() {
     super.initState();
@@ -89,6 +93,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
   }
 
   Future<void> _load() async {
+    final generation = ++_generation;
     if (mounted) {
       setState(() {
         // First load shows the skeleton; later loads (another range or
@@ -110,13 +115,13 @@ class _InsightsScreenState extends State<InsightsScreen> {
               end: _range?.end,
               locationId: loc,
             );
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() {
         _data = data;
         _error = null;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       final message = friendlyException(e).message;
       if (_data == null) {
         setState(() => _error = message);
@@ -126,7 +131,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
         ).showSnackBar(SnackBar(content: Text(message)));
       }
     } finally {
-      if (mounted) {
+      if (mounted && generation == _generation) {
         setState(() {
           _loading = false;
           _reloading = false;

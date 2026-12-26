@@ -152,6 +152,18 @@ class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
       (_) => CompanyPlanSheet(company: c, plans: _plans),
     );
     if (choice == null) return;
+    if (!mounted) return;
+    if (choice.planId.isEmpty) {
+      // Taking a plan away switches the company's features off at once.
+      final ok = await adminConfirm(
+        context,
+        title: 'Remove the plan?',
+        text: '${c.name} will have no plan. Its plan features stop working.',
+        action: 'Remove plan',
+        danger: true,
+      );
+      if (!ok) return;
+    }
     await _run(
       c,
       () =>
@@ -778,6 +790,7 @@ class CompanyDetailsSheet extends StatelessWidget {
 }
 
 /// The plan an admin picked and for how long. An empty [planId] means no plan.
+/// A null [months] keeps the plan's own length.
 class PlanChoice {
   const PlanChoice(this.planId, this.months);
 
@@ -802,7 +815,9 @@ class CompanyPlanSheet extends StatefulWidget {
 
 class _CompanyPlanSheetState extends State<CompanyPlanSheet> {
   static const _durations = [1, 3, 6, 12];
-  int _months = 1;
+
+  /// Null: the plan's own length (a yearly plan stays yearly).
+  int? _months;
 
   @override
   Widget build(BuildContext context) {
@@ -827,6 +842,11 @@ class _CompanyPlanSheetState extends State<CompanyPlanSheet> {
             Wrap(
               spacing: 8,
               children: [
+                ChoiceChip(
+                  label: const Text("Plan's own"),
+                  selected: _months == null,
+                  onSelected: (_) => setState(() => _months = null),
+                ),
                 for (final m in _durations)
                   ChoiceChip(
                     label: Text(m == 1 ? '1 month' : '$m months'),

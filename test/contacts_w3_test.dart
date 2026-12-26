@@ -98,6 +98,33 @@ void main() {
       expect(r.tags, 'vip, lead');
     });
 
+    test(
+      'a number saved by a spreadsheet as 919876543210.0 is not 13 digits',
+      () {
+        final p = parseContactsCsv(
+          'phone,name\n919876543210.0,Rahul\n9876543210.00,Priya\n',
+        );
+        expect(p.skippedInvalid, 0);
+        expect(p.rows.map((r) => r.phone), ['919876543210', '9876543210']);
+      },
+    );
+
+    test(
+      'a leading 0 is dropped, so 09876543210 asks for the country code',
+      () {
+        final p = parseContactsCsv('phone\n09876543210\n+0919876543210\n');
+        expect(p.rows.first.phone, '9876543210');
+        expect(p.withoutCountryCode, 1);
+        expect(withCountryCode(p.rows, '91').first.phone, '+919876543210');
+      },
+    );
+
+    test('00 in front of a full number is dropped too', () {
+      final p = parseContactsCsv('phone\n00919876543210\n');
+      expect(p.rows.single.phone, '919876543210');
+      expect(p.skippedInvalid, 0);
+    });
+
     test('a file saved by Excel (BOM, semicolons, blank lines) reads fine', () {
       final p = parseContactsCsv(
         '\uFEFFphone;name\r\n\r\n919876543210;Rahul\r\n919812345678;Priya\r\n',

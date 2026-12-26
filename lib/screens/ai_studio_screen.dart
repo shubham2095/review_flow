@@ -33,7 +33,10 @@ String? aiPromptProblem(String prompt) {
 /// AI Studio: describe a picture (optionally with a photo to build on) and the
 /// AI makes it. A page of the home shell (no app bar of its own).
 class AiStudioScreen extends StatefulWidget {
-  const AiStudioScreen({super.key});
+  const AiStudioScreen({super.key, this.list});
+
+  /// The server call; replaceable in tests.
+  final Future<List<AiMedia>> Function({String? locationId})? list;
 
   @override
   State<AiStudioScreen> createState() => _AiStudioScreenState();
@@ -55,6 +58,10 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
   String _suggestedCaption = '';
   String _referenceName = 'reference.jpg';
 
+  /// Counts the loads: a list for the previous location that arrives late is
+  /// ignored.
+  int _generation = 0;
+
   @override
   void initState() {
     super.initState();
@@ -72,18 +79,19 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
   /// The pictures belong to a location, as on the web: the one chosen in the
   /// top bar (none chosen means the account's main location).
   Future<void> _load() async {
+    final generation = ++_generation;
     try {
-      final items = await AiMediaService.list(
+      final items = await (widget.list ?? AiMediaService.list)(
         locationId: LocationStore.selectedId.value,
       );
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() {
         _items = items;
         _error = null;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() {
         _error = e;
         _loading = false;

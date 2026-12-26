@@ -208,8 +208,16 @@ ContactImportPlan parseContactsCsv(String text) {
 
   for (final line in hasHeader ? lines.skip(1) : lines) {
     final cols = splitCsvLine(line, delimiter);
-    final raw = cell(cols, 'phone');
-    final digits = raw.replaceAll(RegExp(r'\D'), '');
+    // A spreadsheet can save a number as 919876543210.0: the ".0" is not
+    // two more digits.
+    // A spreadsheet can save a number as 919876543210.0: the ".0" is not
+    // two more digits.
+    final raw = cell(cols, 'phone').replaceFirst(RegExp(r'\.0+$'), '');
+    final hasPlus = raw.trimLeft().startsWith('+');
+    var digits = raw.replaceAll(RegExp(r'\D'), '');
+    // 09876543210 and 00919876543210: the leading zeros are how the number is
+    // dialled in the country, not part of it. (With a plus they are kept.)
+    if (!hasPlus) digits = digits.replaceFirst(RegExp(r'^0+'), '');
     if (digits.length < 10 || digits.length > 15) {
       invalid++;
       continue;
@@ -225,7 +233,7 @@ ContactImportPlan parseContactsCsv(String text) {
     }
     rows.add(
       ContactImportRow(
-        phone: raw.trimLeft().startsWith('+') ? '+$digits' : digits,
+        phone: hasPlus ? '+$digits' : digits,
         name: _clip(cell(cols, 'name'), 255),
         email: _clip(email, 255),
         company: _clip(cell(cols, 'company'), 255),

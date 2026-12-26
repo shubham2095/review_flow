@@ -92,6 +92,10 @@ class _AutomationScreenState extends State<AutomationScreen> {
 
   String? get _location => LocationStore.selectedId.value;
 
+  /// Counts the loads. When the location changes while a load is still on its
+  /// way, the old answer (for the other location) arrives late and is ignored.
+  int _generation = 0;
+
   @override
   void initState() {
     super.initState();
@@ -123,17 +127,22 @@ class _AutomationScreenState extends State<AutomationScreen> {
   }
 
   Future<void> _load() async {
+    final generation = ++_generation;
     try {
       final data = await (widget.load ?? _serverLoad)(_location);
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() {
         _apply(data);
         _error = null;
       });
     } catch (e) {
-      if (mounted) setState(() => _error = friendlyException(e).message);
+      if (mounted && generation == _generation) {
+        setState(() => _error = friendlyException(e).message);
+      }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && generation == _generation) {
+        setState(() => _loading = false);
+      }
     }
   }
 

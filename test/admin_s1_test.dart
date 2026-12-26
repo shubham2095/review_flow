@@ -243,13 +243,16 @@ void main() {
   });
 
   group('plan and duration', () {
-    testWidgets('picks a plan for 1 month by default', (tester) async {
+    testWidgets("keeps the plan's own length unless one is picked", (
+      tester,
+    ) async {
       final calls = _Calls();
       await _open(tester, calls);
       await _menu(tester, 'Change plan');
       await tester.tap(find.text('Pro'));
       await tester.pumpAndSettle();
-      expect(calls.planCalls, ['c1|p2|1']);
+      // No duration sent: a yearly plan is not cut to 1 month.
+      expect(calls.planCalls, ['c1|p2|null']);
       expect(find.text('Plan assigned'), findsOneWidget);
     });
 
@@ -264,14 +267,41 @@ void main() {
       expect(calls.planCalls, ['c1|p2|12']);
     });
 
-    testWidgets('removes the plan', (tester) async {
+    testWidgets('1 month can still be picked', (tester) async {
+      final calls = _Calls();
+      await _open(tester, calls);
+      await _menu(tester, 'Change plan');
+      await tester.tap(find.text('1 month'));
+      await tester.pump();
+      await tester.tap(find.text('Pro'));
+      await tester.pumpAndSettle();
+      expect(calls.planCalls, ['c1|p2|1']);
+    });
+
+    testWidgets('removes the plan only after a confirmation', (tester) async {
       final calls = _Calls();
       await _open(tester, calls);
       await _menu(tester, 'Change plan');
       await tester.tap(find.text('No plan (remove the plan)'));
       await tester.pumpAndSettle();
+      expect(find.text('Remove the plan?'), findsOneWidget);
+      expect(calls.planCalls, isEmpty);
+      await tester.tap(find.text('Remove plan'));
+      await tester.pumpAndSettle();
       expect(calls.planCalls, ['c1||null']);
       expect(find.text('Plan removed'), findsOneWidget);
+    });
+
+    testWidgets('Cancel keeps the plan', (tester) async {
+      final calls = _Calls();
+      await _open(tester, calls);
+      await _menu(tester, 'Change plan');
+      await tester.tap(find.text('No plan (remove the plan)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(calls.planCalls, isEmpty);
+      expect(find.text('Plan removed'), findsNothing);
     });
 
     testWidgets('no remove option for a company without a plan', (
