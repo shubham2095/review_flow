@@ -41,6 +41,10 @@ class PushService {
   static const _kEnabled = 'push_enabled';
   static const _kToken = 'push_token';
 
+  /// Set when the phone's push token could not be deleted (no internet): the
+  /// old token still works, so the delete is tried again later.
+  static const _kDeletePending = 'push_delete_pending';
+
   /// Lets a message that arrives while the app is open show a banner from
   /// anywhere. Set on the MaterialApp.
   static final messengerKey = GlobalKey<ScaffoldMessengerState>();
@@ -167,6 +171,9 @@ class PushService {
 
   /// Gets the token and registers it. Returns false when it could not.
   static Future<bool> _activate() async {
+    // A delete left from the last sign-out comes first: until it is done
+    // getToken would give back the old account's token.
+    await retryPendingDelete();
     try {
       _listen();
       final token = await FirebaseMessaging.instance.getToken();
@@ -273,7 +280,8 @@ class PushService {
   /// Makes this phone's token stop working. Tests give their own.
   @visibleForTesting
   static Future<void> Function() deviceTokenDelete = () async {
-    if (!_ready) return;
+    // Starts Firebase when needed: a retry on a fresh start has not done it.
+    if (!await _init()) return;
     await FirebaseMessaging.instance.deleteToken().timeout(
       const Duration(seconds: 5),
     );
@@ -308,8 +316,43 @@ class PushService {
       await prefs.remove(_kToken);
     } catch (_) {}
     _token = null;
+    await _deleteDeviceToken();
+  }
+
+  /// Deletes the phone's token. deleteToken needs the internet: when it fails
+  /// or times out the old token still works, so a "delete pending" flag is
+  /// saved and [retryPendingDelete] tries again. Success clears the flag.
+  static Future<void> _deleteDeviceToken() async {
+    var done = false;
     try {
       await deviceTokenDelete();
+      done = true;
     } catch (_) {}
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (done) {
+        await prefs.remove(_kDeletePending);
+      } else {
+        await prefs.setBool(_kDeletePending, true);
+      }
+    } catch (_) {}
+  }
+
+  /// True while a token delete is still waiting for the internet.
+  static Future<bool> deletePending() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(_kDeletePending) == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Finishes a token delete that failed earlier. Called when the app starts
+  /// and when it comes back to the front while signed out, and before a new
+  /// sign-in registers its own token. Does nothing when none is waiting.
+  static Future<void> retryPendingDelete() async {
+    if (!await deletePending()) return;
+    await _deleteDeviceToken();
   }
 }

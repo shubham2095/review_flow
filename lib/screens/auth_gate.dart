@@ -26,7 +26,7 @@ class AuthGate extends StatefulWidget {
   State<AuthGate> createState() => _AuthGateState();
 }
 
-class _AuthGateState extends State<AuthGate> {
+class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   _Stage _stage = _Stage.checking;
   String _error = '';
   int _sessionId = 0;
@@ -42,11 +42,22 @@ class _AuthGateState extends State<AuthGate> {
     super.initState();
     ApiService.sessionExpired.addListener(_onSessionExpired);
     ApiService.planRequired.addListener(_onPlanRequired);
+    WidgetsBinding.instance.addObserver(this);
     _bootstrap();
+  }
+
+  /// Back in front while signed out: finish a push-token delete that could
+  /// not reach the internet earlier.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _stage == _Stage.loggedOut) {
+      unawaited(PushService.retryPendingDelete());
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     ApiService.sessionExpired.removeListener(_onSessionExpired);
     ApiService.planRequired.removeListener(_onPlanRequired);
     super.dispose();
@@ -108,6 +119,10 @@ class _AuthGateState extends State<AuthGate> {
   void _show(_Stage stage) {
     if (!mounted) return;
     setState(() => _stage = stage);
+    // The app starts signed out: finish a token delete left from last time.
+    if (stage == _Stage.loggedOut) {
+      unawaited(PushService.retryPendingDelete());
+    }
   }
 
   void _signedOut() {

@@ -210,8 +210,6 @@ ContactImportPlan parseContactsCsv(String text) {
     final cols = splitCsvLine(line, delimiter);
     // A spreadsheet can save a number as 919876543210.0: the ".0" is not
     // two more digits.
-    // A spreadsheet can save a number as 919876543210.0: the ".0" is not
-    // two more digits.
     final raw = cell(cols, 'phone').replaceFirst(RegExp(r'\.0+$'), '');
     final hasPlus = raw.trimLeft().startsWith('+');
     var digits = raw.replaceAll(RegExp(r'\D'), '');

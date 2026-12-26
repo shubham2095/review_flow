@@ -116,6 +116,10 @@ class _AutomationScreenState extends State<AutomationScreen> {
     setState(() {
       _loading = true;
       _local.clear();
+      // The other location's settings and brand kit must not stay on screen
+      // (the brand form would keep them and Save would write them here).
+      _data = null;
+      _error = null;
     });
     _load();
   }
@@ -172,13 +176,15 @@ class _AutomationScreenState extends State<AutomationScreen> {
   /// goes back and the reason is shown.
   Future<void> _save(String key, dynamic value, {String? done}) async {
     if (_busyKeys.contains(key)) return;
+    final location = _location;
     setState(() {
       _local[key] = value;
       _busyKeys.add(key);
     });
     try {
-      final data = await (widget.save ?? _serverSave)({key: value}, _location);
-      if (!mounted) return;
+      final data = await (widget.save ?? _serverSave)({key: value}, location);
+      // Saved for another location than the one on screen now: not shown.
+      if (!mounted || location != _location) return;
       setState(() {
         _local.remove(key);
         _apply(data);
@@ -186,7 +192,7 @@ class _AutomationScreenState extends State<AutomationScreen> {
       HapticFeedback.selectionClick();
       if (done != null) _message(done);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || location != _location) return;
       setState(() => _local.remove(key));
       _message(friendlyException(e).message);
       // The sliders hold their own value: put them back to what the server has.
@@ -204,15 +210,18 @@ class _AutomationScreenState extends State<AutomationScreen> {
 
   /// Saves the brand kit fields. True when the server kept them.
   Future<bool> _saveBrand(Map<String, String> fields) async {
+    final location = _location;
     try {
       final data = await (widget.save ?? _serverSave)({
         'brand': fields,
-      }, _location);
-      if (!mounted) return false;
+      }, location);
+      if (!mounted || location != _location) return false;
       setState(() => _apply(data));
       return true;
     } catch (e) {
-      if (mounted) _message(friendlyException(e).message);
+      if (mounted && location == _location) {
+        _message(friendlyException(e).message);
+      }
       return false;
     }
   }

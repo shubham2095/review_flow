@@ -1,3 +1,5 @@
+import 'contact_import.dart' show detectDelimiter, splitCsvLine;
+
 /// A header cell that names the phone column.
 final _phoneHeader = RegExp(
   r'phone|mobile|whatsapp|\bmob\b|\bcell\b|\btel\b|contact (no|number)',
@@ -21,15 +23,20 @@ String _cleanCell(String c) {
 }
 
 /// Phone numbers in the text of a CSV or TXT file. The file is read cell by
-/// cell (a cell ends at a comma, semicolon, tab or line end), so a number
-/// never runs into the cell next to it. When the first line names a phone
-/// column ("phone", "mobile", ...) only that column is read; otherwise every
-/// cell that is only a number counts. Numbers must be 10 to 15 digits long.
+/// cell (a cell ends at a comma, semicolon, tab or line end; a quoted cell may
+/// hold those, as in "Sharma, Rahul"), so a number never runs into the cell
+/// next to it. When the first line names a phone column ("phone", "mobile",
+/// ...) only that column is read, unless it holds no number at all (a column
+/// like "WhatsApp opt-in"): then every cell is checked. Without such a header
+/// every cell that is only a number counts. Numbers must be 10 to 15 digits.
 List<String> numbersFromFileText(String text) {
   final rows = [
     for (final line in text.split(RegExp(r'\r\n|\r|\n')))
       if (line.trim().isNotEmpty)
-        [for (final c in line.split(RegExp(r'[,;\t]'))) _cleanCell(c)],
+        [
+          for (final c in splitCsvLine(line, detectDelimiter(line)))
+            _cleanCell(c),
+        ],
   ];
   if (rows.isEmpty) return [];
   var column = -1;
@@ -39,19 +46,27 @@ List<String> numbersFromFileText(String text) {
     column = head.indexWhere(_phoneHeader.hasMatch);
     if (column >= 0) start = 1;
   }
-  final found = <String>[];
-  final seen = <String>{};
-  for (final row in rows.skip(start)) {
-    final cells = column < 0
-        ? row
-        : (column < row.length ? [row[column]] : <String>[]);
-    for (final cell in cells) {
-      if (!_phoneCell.hasMatch(cell)) continue;
-      final digits = cell.replaceAll(RegExp(r'\D'), '');
-      if (digits.length < 10 || digits.length > 15) continue;
-      if (seen.add(digits)) found.add(digits);
+  List<String> scan(int onlyColumn) {
+    final found = <String>[];
+    final seen = <String>{};
+    for (final row in rows.skip(start)) {
+      final cells = onlyColumn < 0
+          ? row
+          : (onlyColumn < row.length ? [row[onlyColumn]] : <String>[]);
+      for (final cell in cells) {
+        if (!_phoneCell.hasMatch(cell)) continue;
+        final digits = cell.replaceAll(RegExp(r'\D'), '');
+        if (digits.length < 10 || digits.length > 15) continue;
+        if (seen.add(digits)) found.add(digits);
+      }
     }
+    return found;
   }
+
+  final found = scan(column);
+  // The header named a column that holds no number (the first match was
+  // "WhatsApp opt-in", the numbers are under "Phone"): look at every cell.
+  if (found.isEmpty && column >= 0) return scan(-1);
   return found;
 }
 
