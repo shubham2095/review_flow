@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:review_flow/screens/login_screen.dart';
 import 'package:review_flow/services/api_service.dart';
 import 'package:review_flow/services/otp_login.dart';
+import 'package:review_flow/widgets/login/code_pills.dart';
 import 'package:review_flow/widgets/login/round_arrow_button.dart';
 import 'package:review_flow/widgets/otp_sign_in_form.dart';
 
@@ -160,7 +164,9 @@ void main() {
     await tester.pump();
 
     expect(calls.verifies, isEmpty);
-    final button = tester.widget<FilledButton>(find.byType(FilledButton));
+    final button = tester.widget<RoundArrowButton>(
+      find.byType(RoundArrowButton),
+    );
     expect(button.onPressed, isNull);
   });
 
@@ -367,6 +373,8 @@ void main() {
     expectNoRealErrors(tester);
   });
 
+  _codeStepTests();
+
   group('on the login screen', () {
     Future<void> pumpLogin(WidgetTester tester) async {
       ignoreFontErrors();
@@ -514,6 +522,170 @@ void main() {
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
+    });
+  });
+}
+
+// The code step, in the soft look.
+void _codeStepTests() {
+  Future<_Calls> toCode(
+    WidgetTester tester, {
+    Object? verifyError,
+    bool register = false,
+  }) async {
+    final calls = _Calls()..verifyError = verifyError;
+    await _pump(tester, calls, register: register);
+    await _sendTo(tester, '9876543210');
+    return calls;
+  }
+
+  testWidgets('the code shows as two pills of three with a dash between', (
+    tester,
+  ) async {
+    await toCode(tester);
+    expect(find.byType(CodePills), findsOneWidget);
+    expect(find.text('–'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '482961');
+    await tester.pump();
+    for (final d in ['4', '8', '2', '9', '6', '1']) {
+      expect(find.text(d), findsOneWidget);
+    }
+    expectNoRealErrors(tester);
+  });
+
+  testWidgets('a wrong code stays on show in red with a "!", then goes', (
+    tester,
+  ) async {
+    await toCode(
+      tester,
+      verifyError: ApiException('Incorrect code.', statusCode: 422),
+    );
+    await tester.enterText(find.byType(TextField), '111111');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    var pills = tester.widget<CodePills>(find.byType(CodePills));
+    expect(pills.state, CodePillsState.error);
+    expect(pills.value, '111111');
+    expect(find.text('!'), findsOneWidget);
+    expect(find.text('Incorrect code.'), findsOneWidget);
+    // The field itself is empty, ready for a retype.
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      '',
+    );
+
+    await tester.enterText(find.byType(TextField), '2');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    pills = tester.widget<CodePills>(find.byType(CodePills));
+    expect(pills.state, CodePillsState.idle);
+    expect(pills.value, '2');
+    expect(find.text('!'), findsNothing);
+    expectNoRealErrors(tester);
+  });
+
+  testWidgets('"Checking…" shows while the code is with the server', (
+    tester,
+  ) async {
+    final gate = Completer<void>();
+    final calls = _Calls();
+    ignoreFontErrors();
+    tester.view.physicalSize = const Size(420, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: OtpSignInForm(
+              onSignedIn: () => calls.signedIn++,
+              request: calls.request,
+              verify: (phone, code, {required bool register}) => gate.future,
+            ),
+          ),
+        ),
+      ),
+    );
+    await _sendTo(tester, '9876543210');
+    await tester.enterText(find.byType(TextField), '123456');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      tester.widget<CodePills>(find.byType(CodePills)).state,
+      CodePillsState.checking,
+    );
+    expect(
+      tester
+          .widget<AnimatedOpacity>(
+            find.ancestor(
+              of: find.text('Checking…'),
+              matching: find.byType(AnimatedOpacity),
+            ),
+          )
+          .opacity,
+      1,
+    );
+    gate.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(calls.signedIn, 1);
+    expect(
+      tester.widget<CodePills>(find.byType(CodePills)).state,
+      CodePillsState.idle,
+    );
+  });
+
+  group('Paste code', () {
+    Future<void> clipboard(WidgetTester tester, String? text) async {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.getData') {
+            return text == null ? null : <String, dynamic>{'text': text};
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+    }
+
+    testWidgets('a code copied inside a message fills the pills and signs in', (
+      tester,
+    ) async {
+      final calls = await toCode(tester);
+      await clipboard(tester, 'Your Eydia code is 482913. Valid for 10 min.');
+      await tester.tap(find.text('Paste code'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(calls.verifies.single.code, '482913');
+      expect(calls.signedIn, 1);
+    });
+
+    testWidgets('a short copied number waits for the rest', (tester) async {
+      final calls = await toCode(tester);
+      await clipboard(tester, '4829');
+      await tester.tap(find.text('Paste code'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(calls.verifies, isEmpty);
+      expect(tester.widget<CodePills>(find.byType(CodePills)).value, '4829');
+    });
+
+    testWidgets('nothing useful on the clipboard says so', (tester) async {
+      final calls = await toCode(tester);
+      await clipboard(tester, 'hello');
+      await tester.tap(find.text('Paste code'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(calls.verifies, isEmpty);
+      expect(find.textContaining('no code to paste'), findsOneWidget);
     });
   });
 }

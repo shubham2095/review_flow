@@ -75,7 +75,8 @@ void main() {
       expect(find.text('Join'), findsOneWidget);
       expect(find.text('Create account'), findsNothing);
       expect(find.byType(OtpSignInForm), findsOneWidget);
-      expect(find.byType(RoundArrowButton), findsNothing);
+      // The mobile number form has its own round button: Send code.
+      expect(find.text('Send code'), findsOneWidget);
       expectNoRealErrors(tester);
     });
   });

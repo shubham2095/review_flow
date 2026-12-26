@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import '../services/otp_login.dart';
-import '../theme/brand.dart';
+import 'login/code_pills.dart';
 
-/// The 6-digit code as six separate boxes. Underneath sits one invisible text
-/// field that takes the typing, paste and the phone's one-time-code autofill,
-/// so it behaves like any text field; the boxes only show what it holds.
+/// The 6-digit code as two pills of three digits. Underneath sits one
+/// invisible text field that takes the typing, paste and the phone's
+/// one-time-code autofill, so it behaves like any text field; the pills only
+/// show what it holds.
 class OtpCodeBoxes extends StatelessWidget {
   const OtpCodeBoxes({
     super.key,
@@ -15,6 +15,8 @@ class OtpCodeBoxes extends StatelessWidget {
     required this.focusNode,
     this.enabled = true,
     this.hasError = false,
+    this.checking = false,
+    this.wrongCode,
     this.onChanged,
     this.length = kOtpCodeLength,
   });
@@ -23,8 +25,15 @@ class OtpCodeBoxes extends StatelessWidget {
   final FocusNode focusNode;
   final bool enabled;
 
-  /// Red outline on every box, after a wrong code.
+  /// Red pills and a shake, after a wrong code.
   final bool hasError;
+
+  /// The code is being checked by the server.
+  final bool checking;
+
+  /// With [hasError]: the refused code, kept on show (in red) until the next
+  /// digit is typed. The field itself is already empty by then.
+  final String? wrongCode;
   final ValueChanged<String>? onChanged;
   final int length;
 
@@ -37,25 +46,18 @@ class OtpCodeBoxes extends StatelessWidget {
           ListenableBuilder(
             listenable: Listenable.merge([controller, focusNode]),
             builder: (context, _) {
-              final text = controller.text;
-              final active = focusNode.hasFocus && enabled
-                  ? (text.length < length ? text.length : length - 1)
-                  : -1;
-              return ExcludeSemantics(
-                child: Row(
-                  children: [
-                    for (var i = 0; i < length; i++) ...[
-                      if (i > 0) const SizedBox(width: 8),
-                      Expanded(
-                        child: _Box(
-                          char: i < text.length ? text[i] : '',
-                          active: i == active,
-                          error: hasError,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
+              final text = hasError && wrongCode != null
+                  ? wrongCode!
+                  : controller.text;
+              return CodePills(
+                value: text,
+                length: length,
+                active: focusNode.hasFocus && enabled,
+                state: hasError
+                    ? CodePillsState.error
+                    : (checking
+                          ? CodePillsState.checking
+                          : CodePillsState.idle),
               );
             },
           ),
@@ -90,61 +92,6 @@ class OtpCodeBoxes extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _Box extends StatelessWidget {
-  const _Box({required this.char, required this.active, required this.error});
-
-  final String char;
-  final bool active;
-  final bool error;
-
-  @override
-  Widget build(BuildContext context) {
-    final filled = char.isNotEmpty;
-    final Color border;
-    final double width;
-    if (error) {
-      border = bad;
-      width = 1.6;
-    } else if (active) {
-      border = royalIndigo;
-      width = 2;
-    } else if (filled) {
-      border = royalIndigo.withValues(alpha: 0.35);
-      width = 1.2;
-    } else {
-      border = const Color(0xFFDDE2EE);
-      width = 1;
-    }
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 140),
-      curve: Curves.easeOut,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: filled ? Colors.white : surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: border, width: width),
-        boxShadow: active
-            ? [
-                BoxShadow(
-                  color: royalIndigo.withValues(alpha: 0.18),
-                  blurRadius: 10,
-                  offset: const Offset(0, 3),
-                ),
-              ]
-            : null,
-      ),
-      child: Text(
-        char,
-        style: GoogleFonts.plusJakartaSans(
-          fontSize: 22,
-          fontWeight: FontWeight.w800,
-          color: ink,
-        ),
       ),
     );
   }

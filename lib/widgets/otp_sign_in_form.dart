@@ -7,8 +7,9 @@ import 'package:google_fonts/google_fonts.dart';
 import '../services/api_service.dart';
 import '../services/auth_service.dart';
 import '../services/otp_login.dart';
-import '../theme/brand.dart';
-import 'gradient_button.dart';
+import 'login/arrow_action.dart';
+import 'login/login_palette.dart';
+import 'login/soft_surface.dart';
 import 'otp_code_boxes.dart';
 import 'sheet_notice.dart';
 
@@ -78,12 +79,18 @@ class _OtpSignInFormState extends State<OtpSignInForm> {
   /// while the number is still being typed.
   String? _sentTo;
   bool _busy = false;
+
+  /// The code is with the server (as opposed to a code being asked for).
+  bool _checking = false;
   String? _phoneError;
   String? _notice;
   bool _noticeIsError = true;
 
   /// The last code was refused: the boxes show red until the next digit.
   bool _codeWrong = false;
+
+  /// The refused code, shown in red until the next digit.
+  String? _wrongCode;
   int _cooldown = 0;
   Timer? _timer;
 
@@ -130,6 +137,7 @@ class _OtpSignInFormState extends State<OtpSignInForm> {
         _busy = false;
         _sentTo = full;
         _codeWrong = false;
+        _wrongCode = null;
         _noticeIsError = false;
         // A development server echoes the code so it can be tested without
         // WhatsApp; a real one never does.
@@ -162,12 +170,16 @@ class _OtpSignInFormState extends State<OtpSignInForm> {
     if (_busy || to == null || !otpCodeComplete(code)) return;
     setState(() {
       _busy = true;
+      _checking = true;
       _notice = null;
     });
     try {
       await widget.verify(to, code, register: widget.register);
       if (!mounted) return;
-      setState(() => _busy = false);
+      setState(() {
+        _busy = false;
+        _checking = false;
+      });
       widget.onSignedIn();
     } catch (e) {
       if (!mounted) return;
@@ -180,7 +192,9 @@ class _OtpSignInFormState extends State<OtpSignInForm> {
       }
       setState(() {
         _busy = false;
+        _checking = false;
         _codeWrong = refused;
+        _wrongCode = refused ? code : null;
         _noticeIsError = true;
         _notice = otpErrorMessage(error);
       });
@@ -195,15 +209,57 @@ class _OtpSignInFormState extends State<OtpSignInForm> {
       _cooldown = 0;
       _notice = null;
       _codeWrong = false;
+      _wrongCode = null;
       _code.clear();
     });
   }
+
+  /// A digit was typed, pasted or autofilled.
+  void _codeChanged(String value) {
+    setState(() {
+      _codeWrong = false;
+      _wrongCode = null;
+    });
+    // Sign in as soon as the last digit is in.
+    if (otpCodeComplete(value)) _verify();
+  }
+
+  /// Puts the code from the clipboard (for example copied from the WhatsApp
+  /// message) into the field.
+  Future<void> _paste() async {
+    if (_busy) return;
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return;
+    final text = data?.text ?? '';
+    // A whole message is fine: the first run of six digits is the code.
+    var code =
+        RegExp('\\d{$kOtpCodeLength}').firstMatch(text)?.group(0) ??
+        text.replaceAll(RegExp(r'\D'), '');
+    if (code.length > kOtpCodeLength) code = code.substring(0, kOtpCodeLength);
+    if (code.isEmpty) {
+      setState(() {
+        _noticeIsError = true;
+        _notice = 'There is no code to paste. Copy it from WhatsApp first.';
+      });
+      return;
+    }
+    _code.value = TextEditingValue(
+      text: code,
+      selection: TextSelection.collapsed(offset: code.length),
+    );
+    _codeChanged(code);
+  }
+
+  /// Colour of the small text buttons.
+  Color get _link => _p.isDark ? _p.accent : _p.accentDeep;
+
+  LoginPalette get _p => LoginTheme.of(context);
 
   TextStyle _text(double size, {FontWeight? weight, Color? color}) =>
       GoogleFonts.plusJakartaSans(
         fontSize: size,
         fontWeight: weight,
-        color: color ?? muted,
+        color: color ?? _p.textMuted,
         height: 1.4,
       );
 
@@ -245,76 +301,83 @@ class _OtpSignInFormState extends State<OtpSignInForm> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TextField(
-          controller: _phone,
-          enabled: !_busy,
-          keyboardType: TextInputType.phone,
-          textInputAction: TextInputAction.done,
-          autofillHints: const [AutofillHints.telephoneNumberNational],
-          inputFormatters: [_PhoneFormatter()],
-          style: GoogleFonts.plusJakartaSans(
-            fontSize: 18,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 0.6,
-            color: ink,
-          ),
-          onChanged: (_) {
-            if (_phoneError != null) setState(() => _phoneError = null);
-          },
-          onSubmitted: (_) => _send(),
-          decoration: InputDecoration(
-            labelText: 'Mobile number',
-            errorText: _phoneError,
-            errorMaxLines: 2,
-            filled: true,
-            fillColor: surface,
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 18,
-            ),
-            prefixIconConstraints: const BoxConstraints(minWidth: 0),
-            prefixIcon: Padding(
-              padding: const EdgeInsets.only(left: 16, right: 12),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(
-                    Icons.phone_iphone_rounded,
-                    size: 20,
-                    color: muted,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    '+91',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      color: ink,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Container(
-                    width: 1,
-                    height: 24,
-                    color: const Color(0xFFD5DAE6),
-                  ),
-                ],
+        SoftSurface(
+          inset: true,
+          radius: 22,
+          padding: const EdgeInsets.only(left: 16, right: 10),
+          child: Row(
+            children: [
+              Icon(Icons.phone_iphone_rounded, size: 20, color: _p.textMuted),
+              const SizedBox(width: 8),
+              Text(
+                '+91',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  color: _p.text,
+                ),
               ),
-            ),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(16),
-              borderSide: BorderSide.none,
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(16),
-              borderSide: BorderSide.none,
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(16),
-              borderSide: const BorderSide(color: royalIndigo, width: 1.6),
-            ),
+              const SizedBox(width: 10),
+              Container(
+                width: 1,
+                height: 24,
+                color: _p.textMuted.withValues(alpha: 0.35),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: TextField(
+                  controller: _phone,
+                  enabled: !_busy,
+                  keyboardType: TextInputType.phone,
+                  textInputAction: TextInputAction.done,
+                  autofillHints: const [AutofillHints.telephoneNumberNational],
+                  inputFormatters: [_PhoneFormatter()],
+                  cursorColor: _p.accent,
+                  keyboardAppearance: _p.isDark
+                      ? Brightness.dark
+                      : Brightness.light,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.6,
+                    color: _p.text,
+                  ),
+                  onChanged: (_) {
+                    if (_phoneError != null) {
+                      setState(() => _phoneError = null);
+                    }
+                  },
+                  onSubmitted: (_) => _send(),
+                  decoration: InputDecoration(
+                    border: InputBorder.none,
+                    labelText: 'Mobile number',
+                    labelStyle: GoogleFonts.plusJakartaSans(
+                      fontSize: 14,
+                      color: _p.textMuted,
+                    ),
+                    floatingLabelStyle: GoogleFonts.plusJakartaSans(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: _p.textMuted,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(vertical: 18),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
+        if (_phoneError != null)
+          Padding(
+            padding: const EdgeInsets.only(left: 8, top: 6),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                _phoneError!,
+                style: _text(12, weight: FontWeight.w600, color: _p.error),
+              ),
+            ),
+          ),
         const SizedBox(height: 12),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -338,11 +401,12 @@ class _OtpSignInFormState extends State<OtpSignInForm> {
         ),
         const SizedBox(height: 18),
         SheetNotice(_notice, error: _noticeIsError),
-        GradientButton(
-          label: 'Send code',
-          icon: Icons.arrow_forward_rounded,
-          busy: _busy,
-          onPressed: _busy ? null : _send,
+        Center(
+          child: ArrowAction(
+            label: 'Send code',
+            busy: _busy,
+            onPressed: _busy ? null : _send,
+          ),
         ),
       ],
     );
@@ -373,7 +437,7 @@ class _OtpSignInFormState extends State<OtpSignInForm> {
         Text(
           'Enter the code',
           textAlign: TextAlign.center,
-          style: _text(20, weight: FontWeight.w800, color: ink),
+          style: _text(20, weight: FontWeight.w800, color: _p.text),
         ),
         const SizedBox(height: 6),
         Text(
@@ -390,21 +454,35 @@ class _OtpSignInFormState extends State<OtpSignInForm> {
           focusNode: _codeFocus,
           enabled: !_busy,
           hasError: _codeWrong,
-          onChanged: (value) {
-            setState(() => _codeWrong = false);
-            // Sign in as soon as the last digit is in (typed or autofilled).
-            if (otpCodeComplete(value)) _verify();
-          },
+          checking: _checking,
+          wrongCode: _wrongCode,
+          onChanged: _codeChanged,
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 20,
+          child: Center(
+            child: AnimatedOpacity(
+              duration: const Duration(milliseconds: 180),
+              opacity: _checking ? 1 : 0,
+              child: Text(
+                'Checking…',
+                style: _text(12.5, weight: FontWeight.w700),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
         SheetNotice(_notice, error: _noticeIsError),
-        GradientButton(
-          label: widget.register
-              ? 'Verify & create account'
-              : 'Verify & sign in',
-          icon: Icons.check_rounded,
-          busy: _busy,
-          onPressed: (_busy || !complete) ? null : _verify,
+        Center(
+          child: ArrowAction(
+            label: widget.register
+                ? 'Verify & create account'
+                : 'Verify & sign in',
+            icon: Icons.check_rounded,
+            busy: _busy,
+            onPressed: (_busy || !complete) ? null : _verify,
+          ),
         ),
         const SizedBox(height: 6),
         // A Wrap, not a Row: with large text the two buttons go on two lines
@@ -418,11 +496,23 @@ class _OtpSignInFormState extends State<OtpSignInForm> {
               icon: const Icon(Icons.edit_rounded, size: 16),
               style: TextButton.styleFrom(
                 minimumSize: const Size(48, 44),
-                foregroundColor: royalIndigo,
+                foregroundColor: _link,
               ),
               label: Text(
                 'Change number',
-                style: _text(12.5, weight: FontWeight.w700, color: royalIndigo),
+                style: _text(12.5, weight: FontWeight.w700, color: _link),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: _busy ? null : _paste,
+              icon: const Icon(Icons.content_paste_rounded, size: 16),
+              style: TextButton.styleFrom(
+                minimumSize: const Size(48, 44),
+                foregroundColor: _link,
+              ),
+              label: Text(
+                'Paste code',
+                style: _text(12.5, weight: FontWeight.w700, color: _link),
               ),
             ),
             TextButton(
@@ -433,7 +523,7 @@ class _OtpSignInFormState extends State<OtpSignInForm> {
                 style: _text(
                   12.5,
                   weight: FontWeight.w700,
-                  color: _cooldown > 0 ? muted : royalIndigo,
+                  color: _cooldown > 0 ? _p.textMuted : _link,
                 ),
               ),
             ),
