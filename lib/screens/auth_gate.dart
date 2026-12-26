@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../services/api_service.dart';
 import '../services/products.dart';
+import '../services/push_service.dart';
 import '../services/session.dart';
 import '../widgets/splash_view.dart';
 import '../widgets/state_view.dart';
@@ -58,6 +61,8 @@ class _AuthGateState extends State<AuthGate> {
 
   void _onSessionExpired() {
     if (!mounted || _stage == _Stage.loggedOut) return;
+    // The session is gone: this phone must stop getting its notifications.
+    unawaited(PushService.forgetDevice());
     Session.clear();
     _closeOpenPages();
     setState(() {

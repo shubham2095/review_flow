@@ -204,6 +204,50 @@ void main() {
       expect(found, ['919876543210']);
     });
 
+    test('a tab is a cell edge: 9876543210 then 25 is not one number', () {
+      expect(numbersFromFileText('9876543210\t25'), ['9876543210']);
+    });
+
+    test('two numbers in tab separated cells are both found', () {
+      expect(numbersFromFileText('9876543210\t9812345678'), [
+        '9876543210',
+        '9812345678',
+      ]);
+    });
+
+    test('a date or time in the next cell adds nothing', () {
+      expect(numbersFromFileText('919876543210,2026-12-24 14:05'), [
+        '919876543210',
+      ]);
+      expect(numbersFromFileText('919876543210,2026-12-24'), ['919876543210']);
+    });
+
+    test('an order id in the cell before adds nothing', () {
+      expect(numbersFromFileText('ORD-202612240001,919876543210'), [
+        '919876543210',
+      ]);
+    });
+
+    test('a phone column named in the header is the only one read', () {
+      final found = numbersFromFileText(
+        'order no,mobile,paid on\n'
+        '202612240001,919876543210,20261224140512\n'
+        '202612240002,"919812345678",20261224140599\n',
+      );
+      expect(found, ['919876543210', '919812345678']);
+    });
+
+    test('a number saved by a spreadsheet as 9876543210.0 is read', () {
+      expect(numbersFromFileText('phone\n9876543210.0\n'), ['9876543210']);
+    });
+
+    test('semicolons, tabs and Windows line ends all separate cells', () {
+      expect(numbersFromFileText('919876543210;25\r\n919812345678\t7\r\n'), [
+        '919876543210',
+        '919812345678',
+      ]);
+    });
+
     test('a text with no numbers gives nothing', () {
       expect(numbersFromFileText('name,city\nRahul,Delhi'), isEmpty);
       expect(numbersFromFileText(''), isEmpty);

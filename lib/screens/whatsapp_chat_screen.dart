@@ -257,21 +257,31 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
     await _voice.cancel();
   }
 
+  /// True from the first tap on Send until the note is on its way. A second
+  /// tap (or the time limit) while the recorder is still stopping is ignored.
+  bool _finishing = false;
+
   Future<void> _finishVoice({bool auto = false}) async {
-    if (_voiceSending) return;
-    final clip = await _voice.finish();
-    if (!mounted) return;
-    if (clip == null) {
-      _snack('That was too short. Hold on a little longer and try again.');
-      return;
+    if (_finishing || _voiceSending) return;
+    _finishing = true;
+    try {
+      final clip = await _voice.finish();
+      if (!mounted) return;
+      if (clip == null) {
+        _snack('That was too short. Hold on a little longer and try again.');
+        return;
+      }
+      if (auto) {
+        _snack('Recording stopped at ${voiceClock(_voice.maxSeconds)}.');
+      }
+      await _sendVoice(clip);
+    } finally {
+      _finishing = false;
     }
-    if (auto) {
-      _snack('Recording stopped at ${voiceClock(_voice.maxSeconds)}.');
-    }
-    await _sendVoice(clip);
   }
 
   Future<void> _sendVoice(VoiceClip clip) async {
+    if (_voiceSending) return;
     setState(() {
       _voiceSending = true;
       _unsentVoice = clip;

@@ -263,26 +263,53 @@ class PushService {
     return _alreadyGranted();
   }
 
+  /// Tells the server to stop sending to this token. Tests give their own.
+  @visibleForTesting
+  static Future<void> Function(String token) serverDelete = (token) =>
+      ApiService.instance
+          .delete('/devices', body: {'token': token})
+          .timeout(const Duration(seconds: 5));
+
+  /// Makes this phone's token stop working. Tests give their own.
+  @visibleForTesting
+  static Future<void> Function() deviceTokenDelete = () async {
+    if (!_ready) return;
+    await FirebaseMessaging.instance.deleteToken().timeout(
+      const Duration(seconds: 5),
+    );
+  };
+
   /// Tells the server to stop sending to this phone and drops the token. Runs
   /// while the person is still signed in (logout) or when they switch it off.
+  /// Dropping the token on the phone happens even when the server cannot be
+  /// reached (offline logout), so the next person on this phone gets nothing
+  /// meant for this account.
   static Future<void> unregister() async {
+    String? token;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = _token ?? prefs.getString(_kToken);
-      if (token != null && token.isNotEmpty) {
-        await ApiService.instance
-            .delete('/devices', body: {'token': token})
-            .timeout(const Duration(seconds: 5));
+      token = _token ?? prefs.getString(_kToken);
+    } catch (_) {}
+    if (token != null && token.isNotEmpty) {
+      try {
+        await serverDelete(token);
+      } catch (_) {
+        // Best effort: the server also drops tokens the next sign-in reassigns.
       }
-      await prefs.remove(_kToken);
-      _token = null;
-      if (_ready) {
-        await FirebaseMessaging.instance.deleteToken().timeout(
-          const Duration(seconds: 5),
-        );
-      }
-    } catch (_) {
-      // Best effort: the server also drops tokens the next sign-in reassigns.
     }
+    await forgetDevice();
+  }
+
+  /// Drops the token on this phone only, with no call to the server. Used when
+  /// the session has already ended (the server would refuse the call).
+  static Future<void> forgetDevice() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_kToken);
+    } catch (_) {}
+    _token = null;
+    try {
+      await deviceTokenDelete();
+    } catch (_) {}
   }
 }

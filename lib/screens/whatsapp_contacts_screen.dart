@@ -68,6 +68,10 @@ class _WhatsAppContactsScreenState extends State<WhatsAppContactsScreen> {
   bool _hasMore = false;
   bool _loading = true;
   bool _loadingMore = false;
+
+  /// The last try at the next page failed. Nothing loads by itself until the
+  /// person taps Try again, scrolls or changes the list.
+  bool _moreFailed = false;
   _Filter _filter = _Filter.all;
 
   /// A tag chosen to narrow the list (null: every tag).
@@ -115,6 +119,7 @@ class _WhatsAppContactsScreenState extends State<WhatsAppContactsScreen> {
         _hasMore = res.hasMore;
         _error = null;
         _loading = false;
+        _moreFailed = false;
       });
       _fillIfShort();
     } catch (e) {
@@ -138,9 +143,11 @@ class _WhatsAppContactsScreenState extends State<WhatsAppContactsScreen> {
         _items = [..._items, ...res.items.where((c) => !have.contains(c.id))];
         _page = res.page;
         _hasMore = res.hasMore;
+        _moreFailed = false;
       });
     } catch (_) {
-      // The next scroll tries again.
+      // The next scroll or a tap on Try again tries once more.
+      _moreFailed = true;
     } finally {
       if (mounted) setState(() => _loadingMore = false);
     }
@@ -167,11 +174,22 @@ class _WhatsAppContactsScreenState extends State<WhatsAppContactsScreen> {
   /// With a tag chosen the list can come out short; keep reading pages until
   /// the screen has something to show.
   void _fillIfShort() {
-    if (_tag != null && _visible.length < 12 && _hasMore && !_loadingMore) {
+    if (_tag != null &&
+        _visible.length < 12 &&
+        _hasMore &&
+        !_loadingMore &&
+        !_moreFailed) {
       _loadMore().then((_) {
         if (mounted) _fillIfShort();
       });
     }
+  }
+
+  void _retryMore() {
+    setState(() => _moreFailed = false);
+    _loadMore().then((_) {
+      if (mounted) _fillIfShort();
+    });
   }
 
   void _restart() {
@@ -384,15 +402,33 @@ class _WhatsAppContactsScreenState extends State<WhatsAppContactsScreen> {
       child: shown.isEmpty
           ? ListView(
               physics: const AlwaysScrollableScrollPhysics(),
-              children: [_empty()],
+              children: [
+                if (_moreFailed)
+                  StateView.error(
+                    title: 'Could not load more contacts',
+                    text: 'Check your connection and try again.',
+                    onRetry: _retryMore,
+                  )
+                else
+                  _empty(),
+              ],
             )
           : ListView.builder(
               controller: _scroll,
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
-              itemCount: shown.length + (_loadingMore ? 1 : 0),
+              itemCount: shown.length + (_loadingMore || _moreFailed ? 1 : 0),
               itemBuilder: (_, i) {
                 if (i >= shown.length) {
+                  if (_moreFailed) {
+                    return Center(
+                      child: TextButton.icon(
+                        onPressed: _retryMore,
+                        icon: const Icon(Icons.refresh_rounded),
+                        label: const Text('Could not load more. Try again'),
+                      ),
+                    );
+                  }
                   return const Padding(
                     padding: EdgeInsets.all(16),
                     child: Center(

@@ -135,6 +135,10 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
   bool _hasMore = false;
   bool _loading = true;
   bool _loadingMore = false;
+
+  /// The last try at the next page failed. Nothing loads by itself until the
+  /// person taps Try again, scrolls or changes the list.
+  bool _moreFailed = false;
   bool _foreground = true;
   late InboxFilter _filter = widget.initialFilter;
 
@@ -328,7 +332,10 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
       ),
     );
     if (picked == null || !mounted) return;
-    setState(() => _agent = picked.agent);
+    setState(() {
+      _agent = picked.agent;
+      _moreFailed = false;
+    });
     _toTop();
   }
 
@@ -395,6 +402,7 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
     setState(() {
       _filter = f;
       _newCount = 0;
+      _moreFailed = false;
     });
     if (serverChanges) {
       _restart();
@@ -430,6 +438,7 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
         _hasMore = res.hasMore;
         _error = null;
         _loading = false;
+        _moreFailed = false;
         _newCount = 0;
       });
     } catch (e) {
@@ -485,12 +494,19 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
         _items = [..._items, ...res.items.where((c) => !have.contains(c.id))];
         _page = res.page;
         _hasMore = res.hasMore;
+        _moreFailed = false;
       });
     } catch (_) {
-      // The next scroll tries again.
+      // The next scroll or a tap on Try again tries once more.
+      _moreFailed = true;
     } finally {
       if (mounted) setState(() => _loadingMore = false);
     }
+  }
+
+  void _retryMore() {
+    setState(() => _moreFailed = false);
+    _loadMore();
   }
 
   void _restart() {
@@ -625,13 +641,18 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
 
     // Unread and Hot only look at chats already loaded: keep loading older
     // pages until a screenful matches (or there are no more).
-    if (narrowing && visible.length < 8 && _hasMore && !_loadingMore) {
+    if (narrowing &&
+        visible.length < 8 &&
+        _hasMore &&
+        !_loadingMore &&
+        !_moreFailed) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _loadMore();
       });
     }
 
-    final stillLooking = visible.isEmpty && (_hasMore || _loadingMore);
+    final stillLooking =
+        visible.isEmpty && (_hasMore || _loadingMore) && !_moreFailed;
 
     return RefreshIndicator(
       color: brand,
@@ -645,6 +666,12 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
                     padding: EdgeInsets.symmetric(vertical: 64),
                     child: Center(child: CircularProgressIndicator()),
                   )
+                else if (_moreFailed)
+                  StateView.error(
+                    title: 'Could not load more chats',
+                    text: 'Check your connection and try again.',
+                    onRetry: _retryMore,
+                  )
                 else
                   _empty(searching),
               ],
@@ -653,9 +680,18 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
               controller: _scroll,
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-              itemCount: visible.length + (_loadingMore ? 1 : 0),
+              itemCount: visible.length + (_loadingMore || _moreFailed ? 1 : 0),
               itemBuilder: (_, i) {
                 if (i >= visible.length) {
+                  if (_moreFailed) {
+                    return Center(
+                      child: TextButton.icon(
+                        onPressed: _retryMore,
+                        icon: const Icon(Icons.refresh_rounded),
+                        label: const Text('Could not load more. Try again'),
+                      ),
+                    );
+                  }
                   return const Padding(
                     padding: EdgeInsets.all(16),
                     child: Center(
