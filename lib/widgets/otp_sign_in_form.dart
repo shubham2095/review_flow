@@ -11,7 +11,6 @@ import 'login/arrow_action.dart';
 import 'login/login_palette.dart';
 import 'login/soft_surface.dart';
 import 'otp_code_boxes.dart';
-import 'sheet_notice.dart';
 
 typedef OtpVerify =
     Future<void> Function(String phone, String code, {required bool register});
@@ -400,7 +399,7 @@ class _OtpSignInFormState extends State<OtpSignInForm> {
           ],
         ),
         const SizedBox(height: 18),
-        SheetNotice(_notice, error: _noticeIsError),
+        _LoginNotice(_notice, error: _noticeIsError),
         Center(
           child: ArrowAction(
             label: 'Send code',
@@ -473,7 +472,7 @@ class _OtpSignInFormState extends State<OtpSignInForm> {
           ),
         ),
         const SizedBox(height: 6),
-        SheetNotice(_notice, error: _noticeIsError),
+        _LoginNotice(_notice, error: _noticeIsError),
         Center(
           child: ArrowAction(
             label: widget.register
@@ -530,6 +529,67 @@ class _OtpSignInFormState extends State<OtpSignInForm> {
           ],
         ),
       ],
+    );
+  }
+}
+
+/// A message under the fields, in the colours of the login page (light or
+/// dark). Screen readers announce it when it appears.
+class _LoginNotice extends StatelessWidget {
+  const _LoginNotice(this.text, {required this.error});
+
+  final String? text;
+  final bool error;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = LoginTheme.of(context);
+    final message = text;
+    final show = message != null && message.isNotEmpty;
+    final tone = error ? p.error : p.textMuted;
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOut,
+      alignment: Alignment.topCenter,
+      child: !show
+          ? const SizedBox(width: double.infinity)
+          : Semantics(
+              liveRegion: true,
+              child: Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                decoration: BoxDecoration(
+                  color: tone.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: tone.withValues(alpha: 0.30)),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      error
+                          ? Icons.error_outline_rounded
+                          : Icons.info_outline_rounded,
+                      size: 18,
+                      color: tone,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        message,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12.5,
+                          height: 1.4,
+                          fontWeight: FontWeight.w600,
+                          color: p.text,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
     );
   }
 }

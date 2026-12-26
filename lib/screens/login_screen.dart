@@ -13,11 +13,13 @@ import '../widgets/fade_in.dart';
 import '../widgets/otp_sign_in_form.dart';
 import '../widgets/password_rules.dart';
 import '../widgets/login/login_palette.dart';
+import '../widgets/login/login_theme_store.dart';
 import '../widgets/login/ring_badge.dart';
 import '../widgets/login/round_arrow_button.dart';
 import '../widgets/login/soft_segmented.dart';
 import '../widgets/login/soft_surface.dart';
 import '../widgets/login/step_dots.dart';
+import '../widgets/login/theme_toggle.dart';
 import '../widgets/sheet_notice.dart';
 
 /// Native login and sign-up. Google login uses the phone's Google account,
@@ -48,9 +50,21 @@ class _LoginScreenState extends State<LoginScreen> {
   /// as that field is edited.
   Map<String, String> _errors = {};
 
+  /// The dark look of the page, remembered between visits.
+  bool _dark = LoginThemeStore.lastKnown ?? false;
+  bool _darkChosen = false;
+
+  /// Signed in: the page shows "You're in" for a moment before moving on.
+  bool _success = false;
+
   @override
   void initState() {
     super.initState();
+    LoginThemeStore.load().then((saved) {
+      // A choice made on this page before the saved one was read wins.
+      if (!mounted || _darkChosen || saved == null || saved == _dark) return;
+      setState(() => _dark = saved);
+    });
     for (final entry in {
       'company': _company,
       'name': _name,
@@ -63,6 +77,25 @@ class _LoginScreenState extends State<LoginScreen> {
         }
       });
     }
+  }
+
+  void _setDark(bool dark) {
+    setState(() {
+      _dark = dark;
+      _darkChosen = true;
+    });
+    LoginThemeStore.save(dark);
+  }
+
+  /// Signed in. Shows the success state, then (about a second later, so it
+  /// can be seen) tells the app, which moves on to the workspace. Nothing is
+  /// asked of the server here: the sign-in itself is already done.
+  void _succeed() {
+    if (_success) return;
+    final done = widget.onLoggedIn;
+    final wait = loginReducedMotion(context) ? 300 : 1000;
+    setState(() => _success = true);
+    Future<void>.delayed(Duration(milliseconds: wait), done);
   }
 
   Future<void> _forgotPassword() async {
@@ -95,7 +128,7 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _busy = true);
     try {
       await action();
-      if (mounted) widget.onLoggedIn();
+      if (mounted) _succeed();
     } on SignInCancelled {
       // The person closed the Google chooser: nothing to report.
     } on ApiException catch (e) {
@@ -245,6 +278,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Widget _ring() {
+    if (_success) return const RingBadge(progress: 1, success: true);
     if (_otpMode) return const RingBadge(progress: 0);
     return ListenableBuilder(
       listenable: _controllerFor(_stepKeys[_step]),
@@ -330,7 +364,11 @@ class _LoginScreenState extends State<LoginScreen> {
             listenable: _password,
             builder: (context, _) => Padding(
               padding: const EdgeInsets.only(left: 4, top: 2),
-              child: PasswordRulesView(password: _password.text),
+              child: PasswordRulesView(
+                password: _password.text,
+                pendingColor: _palette.textMuted,
+                doneColor: _palette.success,
+              ),
             ),
           ),
           if (isIos) ...[const SizedBox(height: 10), const _PlanNote()],
@@ -550,9 +588,8 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  /// The colours of the page (light for now; the dark version comes with the
-  /// switch).
-  LoginPalette get _palette => LoginPalette.light;
+  /// The colours of the page.
+  LoginPalette get _palette => _dark ? LoginPalette.dark : LoginPalette.light;
 
   /// Colour of the small text links.
   Color get _linkColor =>
@@ -563,194 +600,218 @@ class _LoginScreenState extends State<LoginScreen> {
     final p = _palette;
     return LoginTheme(
       palette: p,
-      child: Scaffold(
-        backgroundColor: p.background,
-        body: SafeArea(
-          child: SingleChildScrollView(
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
-            child: Align(
-              alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 440),
-                child: Column(
-                  children: [
-                    const SizedBox(height: 4),
-                    FadeIn(
-                      child: Column(
-                        children: [
-                          Container(
-                            width: 72,
-                            height: 72,
-                            padding: const EdgeInsets.all(6),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(22),
-                              border: Border.all(
-                                color: p.accent.withValues(alpha: 0.6),
-                                width: 1.2,
-                              ),
-                              boxShadow: raisedShadows(p, depth: 0.5),
-                            ),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(16),
-                              child: Image.asset(
-                                'assets/images/eydia_logo.png',
-                                fit: BoxFit.cover,
-                              ),
-                            ),
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: p.isDark
+            ? SystemUiOverlayStyle.light
+            : SystemUiOverlayStyle.dark,
+        child: AnimatedContainer(
+          duration: loginMs(context, 300),
+          color: p.background,
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            body: SafeArea(
+              child: SingleChildScrollView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 440),
+                    child: Column(
+                      children: [
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: LoginThemeToggle(
+                            dark: _dark,
+                            onChanged: _setDark,
                           ),
-                          const SizedBox(height: 14),
-                          Text(
-                            'EYDIA',
-                            style: GoogleFonts.cinzel(
-                              color: p.accent,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 6,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'AUTOMATE · ENGAGE · GROW',
-                            textAlign: TextAlign.center,
-                            style: GoogleFonts.plusJakartaSans(
-                              color: p.textMuted,
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 2.2,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 26),
-                    FadeIn(
-                      delay: 120,
-                      child: SoftSurface(
-                        radius: 36,
-                        padding: const EdgeInsets.fromLTRB(22, 22, 22, 14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            SoftSegmented(
-                              labels: const ['Sign in', 'Join'],
-                              selected: _signUp ? 1 : 0,
-                              onChanged: _busy
-                                  ? null
-                                  : (i) => setState(() {
-                                      _signUp = i == 1;
-                                      _step = 0;
-                                      _forward = true;
-                                    }),
-                            ),
-                            const SizedBox(height: 22),
-                            Center(child: _ring()),
-                            const SizedBox(height: 14),
-                            AnimatedSwitcher(
-                              duration: loginMs(context, 220),
-                              child: Text(
-                                _title,
-                                key: ValueKey(_title),
-                                textAlign: TextAlign.center,
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 26,
-                                  fontWeight: FontWeight.w800,
-                                  color: p.text,
-                                  height: 1.15,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            AnimatedSwitcher(
-                              duration: loginMs(context, 220),
-                              child: Text(
-                                _subtitle,
-                                key: ValueKey(_subtitle),
-                                textAlign: TextAlign.center,
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 13.5,
-                                  color: p.textMuted,
-                                  height: 1.4,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 22),
-                            if (_otpMode) ...[
-                              // The same form signs in and signs up; for a new
-                              // number the server makes the account on verify.
-                              OtpSignInForm(
-                                key: ValueKey(
-                                  _signUp ? 'otp-sign-up' : 'otp-sign-in',
-                                ),
-                                register: _signUp,
-                                onSignedIn: widget.onLoggedIn,
-                              ),
-                              if (_signUp && isIos) ...[
-                                const SizedBox(height: 12),
-                                const _PlanNote(),
-                              ],
-                            ] else
-                              _emailForm(),
-                            if (googleSignInAvailable) ..._googleBlock(),
-                            const SizedBox(height: 4),
-                            _methodSwitch(),
-                          ],
                         ),
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                    FadeIn(
-                      delay: 260,
-                      child: Column(
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
+                        FadeIn(
+                          child: Column(
                             children: [
-                              Icon(
-                                Icons.lock_rounded,
-                                size: 13,
-                                color: p.textMuted,
-                              ),
-                              const SizedBox(width: 6),
-                              Flexible(
-                                child: Text(
-                                  'Secure sign-in for your Eydia account',
-                                  style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 11,
-                                    color: p.textMuted,
+                              Container(
+                                width: 72,
+                                height: 72,
+                                padding: const EdgeInsets.all(6),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(22),
+                                  border: Border.all(
+                                    color: p.accent.withValues(alpha: 0.6),
+                                    width: 1.2,
+                                  ),
+                                  boxShadow: raisedShadows(p, depth: 0.5),
+                                ),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(16),
+                                  child: Image.asset(
+                                    'assets/images/eydia_logo.png',
+                                    fit: BoxFit.cover,
                                   ),
                                 ),
                               ),
+                              const SizedBox(height: 14),
+                              Text(
+                                'EYDIA',
+                                style: GoogleFonts.cinzel(
+                                  color: p.accent,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 6,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'AUTOMATE · ENGAGE · GROW',
+                                textAlign: TextAlign.center,
+                                style: GoogleFonts.plusJakartaSans(
+                                  color: p.textMuted,
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 2.2,
+                                ),
+                              ),
                             ],
                           ),
-                          const SizedBox(height: 2),
-                          Wrap(
-                            alignment: WrapAlignment.center,
-                            crossAxisAlignment: WrapCrossAlignment.center,
+                        ),
+                        const SizedBox(height: 26),
+                        FadeIn(
+                          delay: 120,
+                          child: SoftSurface(
+                            radius: 36,
+                            padding: const EdgeInsets.fromLTRB(22, 22, 22, 14),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                SoftSegmented(
+                                  labels: const ['Sign in', 'Join'],
+                                  selected: _signUp ? 1 : 0,
+                                  onChanged: (_busy || _success)
+                                      ? null
+                                      : (i) => setState(() {
+                                          _signUp = i == 1;
+                                          _step = 0;
+                                          _forward = true;
+                                        }),
+                                ),
+                                const SizedBox(height: 22),
+                                Center(child: _ring()),
+                                const SizedBox(height: 14),
+                                AnimatedSwitcher(
+                                  duration: loginMs(context, 220),
+                                  child: Text(
+                                    _success ? "You're in" : _title,
+                                    key: ValueKey(_success ? 'in' : _title),
+                                    textAlign: TextAlign.center,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 26,
+                                      fontWeight: FontWeight.w800,
+                                      color: p.text,
+                                      height: 1.15,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                AnimatedSwitcher(
+                                  duration: loginMs(context, 220),
+                                  child: Text(
+                                    _success ? 'Signed in securely' : _subtitle,
+                                    key: ValueKey(
+                                      _success ? 'secure' : _subtitle,
+                                    ),
+                                    textAlign: TextAlign.center,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 13.5,
+                                      color: p.textMuted,
+                                      height: 1.4,
+                                    ),
+                                  ),
+                                ),
+                                if (!_success) ...[
+                                  const SizedBox(height: 22),
+                                  if (_otpMode) ...[
+                                    // The same form signs in and signs up; for a new
+                                    // number the server makes the account on verify.
+                                    OtpSignInForm(
+                                      key: ValueKey(
+                                        _signUp ? 'otp-sign-up' : 'otp-sign-in',
+                                      ),
+                                      register: _signUp,
+                                      onSignedIn: _succeed,
+                                    ),
+                                    if (_signUp && isIos) ...[
+                                      const SizedBox(height: 12),
+                                      const _PlanNote(),
+                                    ],
+                                  ] else
+                                    _emailForm(),
+                                  if (googleSignInAvailable) ..._googleBlock(),
+                                  const SizedBox(height: 4),
+                                  _methodSwitch(),
+                                ] else
+                                  const SizedBox(height: 20),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        FadeIn(
+                          delay: 260,
+                          child: Column(
                             children: [
-                              Text(
-                                'By continuing you agree to our',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 11.5,
-                                  color: p.textMuted,
-                                ),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.lock_rounded,
+                                    size: 13,
+                                    color: p.textMuted,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      'Secure sign-in for your Eydia account',
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 11,
+                                        color: p.textMuted,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
-                              _legalLink('Terms', '/terms-and-conditions'),
-                              Text(
-                                'and',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 11.5,
-                                  color: p.textMuted,
-                                ),
+                              const SizedBox(height: 2),
+                              Wrap(
+                                alignment: WrapAlignment.center,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    'By continuing you agree to our',
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 11.5,
+                                      color: p.textMuted,
+                                    ),
+                                  ),
+                                  _legalLink('Terms', '/terms-and-conditions'),
+                                  Text(
+                                    'and',
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 11.5,
+                                      color: p.textMuted,
+                                    ),
+                                  ),
+                                  _legalLink(
+                                    'Privacy Policy',
+                                    '/privacy-policy',
+                                  ),
+                                ],
                               ),
-                              _legalLink('Privacy Policy', '/privacy-policy'),
                             ],
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -880,7 +941,7 @@ class _PlanNote extends StatelessWidget {
       style: GoogleFonts.plusJakartaSans(
         fontSize: 11.5,
         height: 1.4,
-        color: muted,
+        color: LoginTheme.of(context).textMuted,
       ),
     );
   }

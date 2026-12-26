@@ -29,14 +29,24 @@ class PasswordRules {
 
 /// Three ticks under a password field that turn green as the rule is met.
 class PasswordRulesView extends StatelessWidget {
-  const PasswordRulesView({super.key, required this.password});
+  const PasswordRulesView({
+    super.key,
+    required this.password,
+    this.pendingColor = muted,
+    this.doneColor = good,
+  });
 
   final String password;
+
+  /// Colours of a rule not met yet and of one that is met (the login page
+  /// passes its own, for its dark look).
+  final Color pendingColor;
+  final Color doneColor;
 
   @override
   Widget build(BuildContext context) {
     Widget rule(String text, bool done) {
-      final color = done ? good : muted;
+      final color = done ? doneColor : pendingColor;
       return Padding(
         padding: const EdgeInsets.only(right: 12, top: 4),
         child: Row(
