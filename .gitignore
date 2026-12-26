@@ -47,3 +47,18 @@ app.*.map.json
 /.claude
 # Notes and plans stay on this computer, not in git
 *.md
+
+# Build outputs, backups and secrets must never be committed
+*.apk
+*.aab
+*.ipa
+*.zip
+*.mp4
+*.bak
+*.orig
+*.tmp
+.env
+.env.*
+*.jks
+*.keystore
+key.properties
