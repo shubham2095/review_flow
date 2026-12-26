@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:review_flow/screens/login_screen.dart';
 import 'package:review_flow/services/api_service.dart';
 import 'package:review_flow/services/otp_login.dart';
+import 'package:review_flow/widgets/login/round_arrow_button.dart';
 import 'package:review_flow/widgets/otp_sign_in_form.dart';
 
 import 'test_helpers.dart';
@@ -415,7 +416,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
 
       expect(find.text('Sign in with your email and password'), findsOneWidget);
+      // One field at a time: the email first, then the password.
       expect(find.text('Email address'), findsOneWidget);
+      expect(find.text('Password'), findsNothing);
+      await tester.enterText(find.byType(TextField), 'asha@example.com');
+      await tester.tap(find.byType(RoundArrowButton));
+      await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('Password'), findsOneWidget);
       expect(find.text('Forgot password?'), findsOneWidget);
       expect(find.text('Send code'), findsNothing);
@@ -433,7 +439,7 @@ void main() {
     ) async {
       await pumpLogin(tester);
 
-      await tester.tap(find.text('Create account'));
+      await tester.tap(find.text('Join'));
       await tester.pump(const Duration(milliseconds: 400));
 
       expect(find.text('Create your account'), findsOneWidget);
@@ -451,20 +457,24 @@ void main() {
       expectNoRealErrors(tester);
     });
 
-    testWidgets('Create account with Email is the form it always was', (
+    testWidgets('Join with email asks for the details one at a time', (
       tester,
     ) async {
       await pumpLogin(tester);
 
-      await tester.tap(find.text('Create account'));
+      await tester.tap(find.text('Join'));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.text('Use email and password instead'));
       await tester.pump(const Duration(milliseconds: 400));
 
+      // Sign-up asks for the business name first, then the rest, one by one.
       expect(find.text('Business name'), findsOneWidget);
-      expect(find.text('Full name'), findsOneWidget);
-      expect(find.text('Password'), findsOneWidget);
+      expect(find.text('Full name'), findsNothing);
       expect(find.text('Send code'), findsNothing);
+      await tester.enterText(find.byType(TextField), 'Shine Salon');
+      await tester.tap(find.byType(RoundArrowButton));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Full name'), findsOneWidget);
       expectNoRealErrors(tester);
     });
 
@@ -473,7 +483,7 @@ void main() {
     ) async {
       await pumpLogin(tester);
 
-      await tester.tap(find.text('Create account'));
+      await tester.tap(find.text('Join'));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.text('Sign in'));
       await tester.pump(const Duration(milliseconds: 400));
@@ -492,7 +502,7 @@ void main() {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       try {
         await pumpLogin(tester);
-        await tester.tap(find.text('Create account'));
+        await tester.tap(find.text('Join'));
         await tester.pump(const Duration(milliseconds: 400));
 
         expect(
