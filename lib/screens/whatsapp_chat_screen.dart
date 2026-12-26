@@ -67,6 +67,7 @@ class _ChatRow {
   _ChatRow.message(WaMessage m)
     : message = m,
       pending = null,
+      unsentVoiceClip = false,
       outbound = m.outbound,
       at = m.createdAt,
       sender = m.senderName;
@@ -74,15 +75,35 @@ class _ChatRow {
   _ChatRow.pending(_PendingText p)
     : message = null,
       pending = p,
+      unsentVoiceClip = false,
       outbound = true,
       at = p.createdAt,
       sender = Session.current?.name ?? '';
 
+  /// The note that could not be sent, shown as the newest bubble.
+  _ChatRow.unsentVoice()
+    : message = null,
+      pending = null,
+      unsentVoiceClip = true,
+      outbound = true,
+      at = null,
+      sender = '';
+
   final WaMessage? message;
   final _PendingText? pending;
+  final bool unsentVoiceClip;
   final bool outbound;
   final DateTime? at;
   final String sender;
+
+  /// Stays the same for the same row, so Flutter keeps its state.
+  Key get key {
+    final m = message;
+    if (m != null) return ValueKey<String>('m-${m.id}');
+    final p = pending;
+    if (p != null) return ValueKey<Object>(p);
+    return const ValueKey<String>('unsent-voice');
+  }
 }
 
 /// Neighbouring bubbles from the same side within five minutes are one group.
@@ -104,9 +125,14 @@ class WhatsAppChatScreen extends StatefulWidget {
     required this.conversation,
     this.voice,
     this.sendAudio,
+    this.fetchMessages,
   });
 
   final WaConversation conversation;
+
+  /// Loads a page of messages; replaceable in tests.
+  final Future<WaMessagePage> Function(String conversationId, {String? cursor})?
+  fetchMessages;
 
   /// The microphone recorder; replaceable in tests.
   final VoiceRecordingController? voice;
@@ -138,6 +164,9 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
 
   /// A recorded note the server did not accept, kept for "Try again".
   VoiceClip? _unsentVoice;
+
+  /// Why the note in [_unsentVoice] was not sent (shown in its bubble).
+  String? _voiceError;
   Timer? _poll;
   Timer? _windowTicker;
   Timer? _draftTimer;
@@ -240,7 +269,10 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
       case VoiceStart.started:
         // A previous note that failed is replaced by this new one.
         _deleteClip(_unsentVoice);
-        _unsentVoice = null;
+        setState(() {
+          _unsentVoice = null;
+          _voiceError = null;
+        });
       case VoiceStart.permissionDenied:
         showToast(
           context,
@@ -255,6 +287,15 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
 
   Future<void> _cancelVoice() async {
     await _voice.cancel();
+  }
+
+  /// Throws away a note that could not be sent.
+  void _discardUnsentVoice() {
+    _deleteClip(_unsentVoice);
+    setState(() {
+      _unsentVoice = null;
+      _voiceError = null;
+    });
   }
 
   /// True from the first tap on Send until the note is on its way. A second
@@ -285,6 +326,7 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
     setState(() {
       _voiceSending = true;
       _unsentVoice = clip;
+      _voiceError = null;
     });
     try {
       final file = File(clip.path);
@@ -303,23 +345,19 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
       _added(await send(_c.id, bytes: bytes, filename: name));
       _deleteClip(clip);
       _unsentVoice = null;
+      _voiceError = null;
     } on FormatException {
       _deleteClip(clip);
       _unsentVoice = null;
       _snack('The recording came out empty. Check the microphone and retry.');
     } catch (e) {
       HapticFeedback.lightImpact();
-      if (mounted) {
-        showToast(
-          context,
-          errorLine(e),
-          actionLabel: 'Try again',
-          onAction: () {
-            final again = _unsentVoice;
-            if (again != null) _sendVoice(again);
-          },
-        );
-      }
+      // The note stays in the chat as a "Not sent" bubble with Retry and
+      // Delete, so it is not lost when the toast goes away.
+      _voiceError = errorLine(e);
+      // Retry and Delete are on the bubble, so the message needs no button
+      // (a toast with a button stays on screen and covers the bubble).
+      if (mounted) showToast(context, errorLine(e));
     } finally {
       if (mounted) setState(() => _voiceSending = false);
     }
@@ -371,9 +409,12 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
     );
   }
 
+  Future<WaMessagePage> _fetch({String? cursor}) =>
+      (widget.fetchMessages ?? WhatsAppService.messages)(_c.id, cursor: cursor);
+
   Future<void> _load() async {
     try {
-      final page = await WhatsAppService.messages(_c.id);
+      final page = await _fetch();
       if (!mounted) return;
       setState(() {
         _messages = page.items;
@@ -397,7 +438,7 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
   Future<void> _refresh() async {
     if (!mounted || !_foreground || _loading || _loadingOlder) return;
     try {
-      final page = await WhatsAppService.messages(_c.id);
+      final page = await _fetch();
       if (!mounted || _loadingOlder) return;
       final fresh = page.items.map((m) => m.id).toSet();
       final newOnes = page.items
@@ -435,7 +476,7 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
     if (_loadingOlder || !_hasMore || _loading || _cursor == null) return;
     setState(() => _loadingOlder = true);
     try {
-      final page = await WhatsAppService.messages(_c.id, cursor: _cursor);
+      final page = await _fetch(cursor: _cursor);
       if (!mounted) return;
       setState(() {
         final have = _messages.map((m) => m.id).toSet();
@@ -1132,22 +1173,31 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
         ),
       );
     }
-    if (_messages.isEmpty && _pending.isEmpty) {
+    if (_messages.isEmpty && _pending.isEmpty && _unsentVoice == null) {
       return const StateView(
         icon: Icons.chat_bubble_outline_rounded,
         title: 'No messages yet',
       );
     }
-    // Pending replies first (they are the newest), then the real messages.
+    // A voice message that did not go, then pending replies (they are the
+    // newest), then the real messages.
+    final unsent = _unsentVoice;
     final rows = [
+      if (unsent != null && _voiceError != null && !_voiceSending)
+        _ChatRow.unsentVoice(),
       for (final p in _pending) _ChatRow.pending(p),
       for (final m in _messages) _ChatRow.message(m),
     ];
+    // Each row keeps its own identity, so when a new message arrives at the
+    // bottom the rows above keep their state (a playing voice message keeps
+    // playing) instead of sliding onto a neighbour.
+    final indexOfKey = {for (var i = 0; i < rows.length; i++) rows[i].key: i};
     return ListView.builder(
       controller: _scroll,
       reverse: true,
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
       itemCount: rows.length + (_loadingOlder ? 1 : 0),
+      findChildIndexCallback: (key) => indexOfKey[key],
       itemBuilder: (_, i) {
         if (i >= rows.length) {
           return const Padding(
@@ -1173,9 +1223,19 @@ class _WhatsAppChatScreenState extends State<WhatsAppChatScreen>
         final m = row.message;
         final p = row.pending;
         return Column(
+          key: row.key,
           children: [
             if (newDay) _DayChip(row.at!),
-            if (m != null)
+            if (row.unsentVoiceClip)
+              _UnsentVoiceBubble(
+                clip: unsent!,
+                error: _voiceError ?? '',
+                first: first,
+                last: last,
+                onRetry: () => _sendVoice(unsent),
+                onDiscard: _discardUnsentVoice,
+              )
+            else if (m != null)
               _Bubble(
                 message: m,
                 first: first,
@@ -1680,6 +1740,83 @@ class _PendingBubble extends StatelessWidget {
               ],
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// A voice message that could not be sent: kept in the chat so it can be sent
+/// again or deleted, like a text reply that failed.
+class _UnsentVoiceBubble extends StatelessWidget {
+  const _UnsentVoiceBubble({
+    required this.clip,
+    required this.error,
+    required this.first,
+    required this.last,
+    required this.onRetry,
+    required this.onDiscard,
+  });
+
+  final VoiceClip clip;
+  final String error;
+  final bool first;
+  final bool last;
+  final VoidCallback onRetry;
+  final VoidCallback onDiscard;
+
+  @override
+  Widget build(BuildContext context) {
+    return _BubbleShell(
+      mine: true,
+      first: first,
+      last: last,
+      dim: false,
+      spoken: 'You, voice message ${voiceClock(clip.seconds)}, not sent',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.mic_rounded, size: 18, color: muted),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  'Voice message ${voiceClock(clip.seconds)}',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Not sent: $error',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 11.5,
+              color: bad,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          Wrap(
+            children: [
+              TextButton.icon(
+                onPressed: onRetry,
+                icon: const Icon(Icons.refresh_rounded, size: 16),
+                label: const Text('Retry'),
+              ),
+              TextButton(
+                onPressed: onDiscard,
+                style: TextButton.styleFrom(foregroundColor: muted),
+                child: const Text('Delete'),
+              ),
+            ],
+          ),
         ],
       ),
     );

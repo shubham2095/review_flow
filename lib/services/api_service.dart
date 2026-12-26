@@ -323,7 +323,10 @@ class ApiService {
     'Authorization': 'Bearer $token',
   };
 
-  /// Authenticated request with one silent refresh-and-retry on 401.
+  /// Authenticated request with one silent refresh-and-retry on 401. The
+  /// session ends only when the server itself refuses the refresh. If the
+  /// refresh could not reach the server (no network, timeout, a server
+  /// error) the call fails with that error and the person stays signed in.
   Future<http.Response> _authed(
     Future<http.Response> Function(String token) send, {
     Duration? timeout,
@@ -345,23 +348,33 @@ class ApiService {
     });
   }
 
+  /// True: a new token was saved. False: the server refused (401 or 403), so
+  /// the session is really over. Throws an [ApiException] when the answer
+  /// could not be had (offline, timeout, server error): that says nothing
+  /// about the session.
   Future<bool> _doRefresh(String oldToken) async {
-    try {
-      final res = await _run(
-        () => http.post(
-          _uri('/auth/refresh'),
-          headers: {..._headers(oldToken), 'Content-Type': 'application/json'},
-        ),
+    final res = await _run(
+      () => http.post(
+        _uri('/auth/refresh'),
+        headers: {..._headers(oldToken), 'Content-Type': 'application/json'},
+      ),
+    );
+    if (res.statusCode == 401 || res.statusCode == 403) return false;
+    if (res.statusCode != 200) {
+      throw ApiException(
+        res.statusCode >= 500
+            ? _serverMessage
+            : _userMessage(res.statusCode, const {}),
+        statusCode: res.statusCode,
       );
-      if (res.statusCode != 200) return false;
-      final payload = _asMap(_unwrap(res));
-      final fresh = payload['token']?.toString();
-      if (fresh == null || fresh.isEmpty) return false;
-      await saveToken(fresh);
-      return true;
-    } catch (_) {
-      return false;
     }
+    final payload = _asMap(_unwrap(res));
+    final fresh = payload['token']?.toString();
+    if (fresh == null || fresh.isEmpty) {
+      throw ApiException(_serverMessage, code: 'refresh_failed');
+    }
+    await saveToken(fresh);
+    return true;
   }
 
   Future<void> _endSession() async {

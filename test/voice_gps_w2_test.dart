@@ -614,6 +614,11 @@ void main() {
           home: WhatsAppChatScreen(
             conversation: _conversation(),
             voice: _controller(r),
+            fetchMessages: (id, {String? cursor}) async => const WaMessagePage(
+              items: [],
+              hasMore: false,
+              nextCursor: null,
+            ),
             sendAudio: sendAudio,
           ),
         ),
@@ -719,7 +724,7 @@ void main() {
       await leave(tester);
     });
 
-    testWidgets('a failed upload says why and offers Try again', (
+    testWidgets('a failed upload says why and offers Retry on the bubble', (
       tester,
     ) async {
       var tries = 0;
@@ -742,13 +747,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
 
       expect(tries, 1);
-      expect(
-        find.descendant(
-          of: find.byType(SnackBar),
-          matching: find.text('Try again'),
-        ),
-        findsOneWidget,
-      );
+      // The note stays in the chat as a "Not sent" bubble with Retry.
+      expect(find.textContaining('Not sent:'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('Delete'), findsOneWidget);
       // The recording is kept so it is not lost.
       expect(File(r.path!).existsSync(), isTrue);
       expect(find.byTooltip('Record a voice message'), findsOneWidget);

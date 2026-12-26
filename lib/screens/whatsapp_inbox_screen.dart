@@ -1,12 +1,9 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../models/agents_models.dart';
 import '../models/whatsapp_models.dart';
@@ -16,6 +13,7 @@ import '../services/api_service.dart';
 import '../services/inbox_tools.dart';
 import '../services/nav_access.dart';
 import '../services/session.dart';
+import '../services/share_file.dart';
 import '../services/whatsapp_service.dart';
 import '../theme/brand.dart';
 import '../widgets/date_format.dart';
@@ -93,6 +91,7 @@ class WhatsAppInboxScreen extends StatefulWidget {
     this.filterRequest,
     this.fetchPage,
     this.loadAgents,
+    this.share,
   });
 
   /// The server calls; replaceable in tests.
@@ -103,6 +102,7 @@ class WhatsAppInboxScreen extends StatefulWidget {
   })?
   fetchPage;
   final Future<List<WaAssignable>> Function()? loadAgents;
+  final ShareTextFile? share;
 
   /// Inside the WhatsApp tabs: no AppBar of its own (the shell has the top
   /// bar) and no second offline banner.
@@ -344,32 +344,44 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
   /// page first, so the report is not just the first screenful.
   Future<void> _exportReport(BuildContext buttonContext) async {
     if (_exporting) return;
-    final box = buttonContext.findRenderObject() as RenderBox?;
-    final origin = box == null
-        ? null
-        : box.localToGlobal(Offset.zero) & box.size;
+    final origin = shareOriginOf(buttonContext);
     setState(() => _exporting = true);
     try {
+      // The pages are read here, on their own, so a page that is already
+      // loading or one that fails cannot leave the report short. Any failure
+      // stops the report with a message instead of sharing part of the chats.
+      var all = [..._items];
+      var page = _page;
+      var more = _hasMore;
       var guard = 0;
-      while (_hasMore && guard++ < 60) {
-        await _loadMore();
+      while (more && guard++ < 60) {
+        final res = await _fetch(page + 1);
+        final have = all.map((c) => c.id).toSet();
+        all = [...all, ...res.items.where((c) => !have.contains(c.id))];
+        page = res.page;
+        more = res.hasMore;
       }
-      final chats = _visible;
+      if (more) {
+        if (mounted) {
+          showToast(
+            context,
+            'There are too many chats for one report. Search or filter first, then try again.',
+          );
+        }
+        return;
+      }
+      final chats = _visibleOf(all);
       if (chats.isEmpty) {
         if (mounted) {
           showToast(context, 'There are no chats to put in a report.');
         }
         return;
       }
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/${chatReportFileName(DateTime.now())}');
-      await file.writeAsString(chatReportCsv(chats));
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [XFile(file.path, mimeType: 'text/csv')],
-          subject: 'Chat report',
-          sharePositionOrigin: origin,
-        ),
+      await (widget.share ?? shareTextFile)(
+        fileName: chatReportFileName(DateTime.now()),
+        content: chatReportCsv(chats),
+        subject: 'Chat report',
+        origin: origin,
       );
     } catch (e) {
       if (mounted) showToast(context, errorLine(e));
@@ -467,8 +479,11 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
           .length;
       setState(() {
         final fresh = res.items.map((c) => c.id).toSet();
+        // Every chat already loaded that is not on the fresh first page stays,
+        // in order. (A new message pushes the last chat of page 1 onto page 2:
+        // it must not be dropped.)
         final older = _page > 1
-            ? _items.skip(res.items.length).where((c) => !fresh.contains(c.id))
+            ? _items.where((c) => !fresh.contains(c.id))
             : const <WaConversation>[];
         _items = [...res.items, ...older];
         if (_page == 1) _hasMore = res.hasMore;
@@ -549,18 +564,21 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
   }
 
   /// What is shown for the current filter.
-  List<WaConversation> get _visible {
+  List<WaConversation> get _visible => _visibleOf(_items);
+
+  /// [items] as the current filters show them (also used for the report).
+  List<WaConversation> _visibleOf(List<WaConversation> items) {
     final List<WaConversation> byStatus;
     switch (_filter) {
       case InboxFilter.unread:
-        byStatus = _items.where((c) => c.unread > 0).toList();
+        byStatus = items.where((c) => c.unread > 0).toList();
       case InboxFilter.hot:
-        byStatus = _items.where((c) => c.contact.isHot).toList();
+        byStatus = items.where((c) => c.contact.isHot).toList();
       case InboxFilter.pinned:
-        byStatus = _items.where((c) => _pinned.contains(c.id)).toList();
+        byStatus = items.where((c) => _pinned.contains(c.id)).toList();
       case InboxFilter.all:
       case InboxFilter.open:
-        byStatus = _items;
+        byStatus = items;
     }
     return pinnedFirst(filterByAgent(byStatus, _agent), _pinned);
   }
