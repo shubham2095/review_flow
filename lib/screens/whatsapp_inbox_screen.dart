@@ -580,7 +580,12 @@ class _WhatsAppInboxScreenState extends State<WhatsAppInboxScreen>
       case InboxFilter.open:
         byStatus = items;
     }
-    return pinnedFirst(filterByAgent(byStatus, _agent), _pinned);
+    // Newest message on top. (The server puts hot leads first; only the Hot
+    // filter keeps that order, the hottest lead first.)
+    final ordered = _filter == InboxFilter.hot
+        ? byStatus
+        : newestFirst(byStatus);
+    return pinnedFirst(filterByAgent(ordered, _agent), _pinned);
   }
 
   Widget _empty(bool searching) {

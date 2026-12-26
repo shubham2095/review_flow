@@ -19,6 +19,24 @@ List<WaConversation> filterByAgent(List<WaConversation> chats, String? agent) {
   return chats.where((c) => c.agentName.trim().toLowerCase() == want).toList();
 }
 
+/// The chats from the latest message to the oldest. The server lists hot
+/// leads first and the newest after them; the Inbox shows the newest first.
+/// A chat with no message time goes last. Chats with the same time stay in the
+/// order they came in.
+List<WaConversation> newestFirst(List<WaConversation> chats) {
+  final indexed = [for (var i = 0; i < chats.length; i++) (i, chats[i])];
+  indexed.sort((a, b) {
+    final x = a.$2.lastMessageAt;
+    final y = b.$2.lastMessageAt;
+    if (x == null && y == null) return a.$1.compareTo(b.$1);
+    if (x == null) return 1;
+    if (y == null) return -1;
+    final byTime = y.compareTo(x);
+    return byTime != 0 ? byTime : a.$1.compareTo(b.$1);
+  });
+  return [for (final e in indexed) e.$2];
+}
+
 /// Pinned chats first. The order inside each group stays as it was.
 List<WaConversation> pinnedFirst(
   List<WaConversation> chats,
