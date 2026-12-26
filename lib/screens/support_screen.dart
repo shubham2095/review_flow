@@ -120,7 +120,14 @@ class _SupportScreenState extends State<SupportScreen> {
       });
     } catch (e) {
       if (mounted && gen == _generation) {
-        setState(() => _error = friendlyException(e).message);
+        final message = friendlyException(e).message;
+        setState(() => _error = message);
+        // With tickets on screen there is no error page: say it here.
+        if (_tickets.isNotEmpty) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(message)));
+        }
       }
     } finally {
       if (mounted && gen == _generation) setState(() => _loading = false);

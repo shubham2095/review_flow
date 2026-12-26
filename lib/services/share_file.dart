@@ -22,6 +22,11 @@ typedef ShareTextFile =
       Rect? origin,
     });
 
+/// A CSV with a byte order mark in front, so Excel opens it as UTF-8 (without
+/// it Hindi and other non-English names turn into question marks).
+String withCsvBom(String content) =>
+    content.startsWith('\uFEFF') ? content : '\uFEFF$content';
+
 /// Writes [content] to a file in the phone's temporary folder and opens the
 /// share sheet with it (Drive, WhatsApp, e-mail, Save to Files).
 Future<void> shareTextFile({
@@ -33,7 +38,9 @@ Future<void> shareTextFile({
 }) async {
   final dir = await getTemporaryDirectory();
   final file = File('${dir.path}/$fileName');
-  await file.writeAsString(content);
+  await file.writeAsString(
+    mimeType == 'text/csv' ? withCsvBom(content) : content,
+  );
   await SharePlus.instance.share(
     ShareParams(
       files: [XFile(file.path, mimeType: mimeType)],

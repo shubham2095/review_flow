@@ -11,6 +11,7 @@
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <uses-feature android:name="android.hardware.location" android:required="false" />
     <application
+        android:allowBackup="false"
         android:label="Eydia"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">

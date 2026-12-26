@@ -102,13 +102,15 @@ class _AdminApiKeysScreenState extends State<AdminApiKeysScreen> {
       (_) => _KeyForm(actions: widget.actions),
     );
     if (made == null || !mounted) return;
-    await _load();
-    if (!mounted) return;
+    // The key is shown only once: show it first, before the list is read
+    // again (leaving the page while the list loads must not lose it).
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (_) => _NewKeyDialog(made: made),
     );
+    if (!mounted) return;
+    await _load();
   }
 
   Future<void> _revoke(ApiKeyItem k) async {

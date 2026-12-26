@@ -641,8 +641,9 @@ class _AutomationScreenState extends State<AutomationScreen> {
       ),
       const SizedBox(height: 14),
       BrandKitCard(
-        // A new location (or a fresh save) brings a fresh form.
-        key: ValueKey('${_location ?? 'main'}-${data.brand.logoUrl}'),
+        // A new location brings a fresh form. (A save or a new logo must not:
+        // the form the person is typing in would be thrown away.)
+        key: ValueKey(_location ?? 'main'),
         brand: data.brand,
         onSave: _saveBrand,
         pickLogo: widget.pickLogo,

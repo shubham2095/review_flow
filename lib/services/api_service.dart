@@ -48,7 +48,10 @@ class ApiException implements Exception {
 
   /// The server could not be reached or is down: saved data is a fair stand-in.
   bool get isUnreachable =>
-      code == 'offline' || code == 'timeout' || (statusCode ?? 0) >= 500;
+      code == 'offline' ||
+      code == 'timeout' ||
+      code == 'bad_response' ||
+      (statusCode ?? 0) >= 500;
 
   @override
   String toString() => message;
@@ -416,14 +419,24 @@ class ApiService {
 
   /// Returns the `data` payload of a successful response, or throws.
   dynamic _unwrap(http.Response res) {
-    Map<String, dynamic> body;
+    Map<String, dynamic> body = <String, dynamic>{};
     try {
       final text = _text(res);
-      body = text.isEmpty
-          ? <String, dynamic>{}
-          : jsonDecode(text) as Map<String, dynamic>;
-    } catch (_) {
-      body = <String, dynamic>{};
+      if (text.trim().isNotEmpty) {
+        final decoded = jsonDecode(text);
+        if (decoded is Map<String, dynamic>) body = decoded;
+      }
+    } on FormatException {
+      // A success that is not JSON (a Wi-Fi login page, a proxy error page)
+      // is not an answer: it must not be taken for an empty one, nor replace
+      // the saved copy.
+      if (res.statusCode < 400) {
+        throw ApiException(
+          'The server sent an answer the app could not read. Please try again in a moment.',
+          statusCode: res.statusCode,
+          code: 'bad_response',
+        );
+      }
     }
 
     final failed = res.statusCode >= 400 || body['success'] == false;
